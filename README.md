@@ -5,8 +5,10 @@ Unicode Emoji 18.0 e a fonte colorida Noto Emoji ficam dentro do APK, então a
 seleção e a criação continuam disponíveis sem conexão.
 
 Escolha de 2 a 4 emojis, pesquise pelo nome em inglês ou navegue pelas
-categorias, crie uma composição visual e copie os emojis selecionados. O
-aplicativo requer Android 8.0 (API 26) ou superior.
+categorias. Pares listados no índice aberto recebem prioridade; pares não
+listados e seleções de 3 ou 4 itens usam composição local em camadas. Salve
+criações na coleção do aparelho e exporte PNG para a galeria. O aplicativo
+requer Android 8.0 (API 26) ou superior.
 
 ## Gerar o APK
 
@@ -18,16 +20,18 @@ execute **Build > Build APK(s)**, ou use:
 ```
 
 O APK de depuração será gerado em `app/build/outputs/apk/debug/app-debug.apk`.
+O workflow do GitHub Actions também compila o APK em cada pull request para
+`main` e publica `emoji-fusion-mix-debug-apk` como artefato do job.
 
 ## Sobre as fusões e as fontes
 
-O projeto aberto [EmojiKitchenGame-Open-Source](https://github.com/suhas-sunder/EmojiKitchenGame-Open-Source)
-foi consultado como referência de fluxo e está sob licença MIT. A implementação
-desse projeto carrega as imagens de fusão do servidor `gstatic`; por isso, ela
-não atende ao requisito de funcionamento offline e seu código não foi copiado.
-Este aplicativo cria composições locais com os emojis selecionados. Não baixa
-nem reproduz os adesivos proprietários do Emoji Kitchen do Gboard, e o resultado
-não é uma fusão oficial do Google.
+O índice `emoji-kitchen-pairs.json` deriva da tabela de 1.735 pares do projeto
+aberto [GRA0007/emoji-menu](https://github.com/GRA0007/emoji-menu), revisão
+`8f9c098`, sob licença MIT (`licenses/EMOJI_MENU_MIT.txt`). Ele contém somente
+pares Unicode, não imagens, e é um subconjunto histórico, não um inventário
+exaustivo nem um mapa de combinações de 3 ou 4 itens. A lista ajuda a reconhecer
+pares conhecidos e a priorizá-los com composição sobreposta e um indicador.
+Combinações sem correspondência continuam funcionando pela composição local.
 
 O desenho dos emojis usa a fonte [Google Noto Emoji](https://github.com/googlefonts/noto-emoji),
 incluída no APK para renderização offline (revisão `3f09871`). O catálogo,
@@ -38,7 +42,48 @@ O conjunto de dados foi obtido de
 na revisão `a33bbf6` e está sob Unicode License V3. Os avisos estão em
 `licenses/` e nos assets do aplicativo.
 
+As implementações abertas de Emoji Kitchen encontradas consultam serviços e
+imagens do Gboard em `gstatic`; essas imagens não são redistribuídas aqui por
+não haver uma licença aberta para a arte. O projeto
+[EmojiKitchenGame-Open-Source](https://github.com/suhas-sunder/EmojiKitchenGame-Open-Source)
+foi consultado como referência (MIT), mas também depende de imagens remotas.
+Este app sempre compõe os emojis localmente e não afirma gerar adesivos oficiais
+do Google.
+
+### Atualizar os dados abertos
+
+O catálogo Unicode e a tabela de pares estão versionados dentro do projeto e
+funcionam sem rede durante a execução. Para atualizar a tabela, revise o commit
+`SOURCE_REVISION` em `tools/update_emoji_kitchen_pairs.py`, então rode:
+
+```sh
+python3 tools/update_emoji_kitchen_pairs.py
+```
+
+O script busca apenas o arquivo de dados do repositório MIT no momento da
+atualização. Para regenerar sem rede, passe uma cópia local de `emoji.js`:
+
+```sh
+python3 tools/update_emoji_kitchen_pairs.py --source /caminho/para/emoji.js
+```
+
+Revise o diff do JSON e mantenha o aviso MIT antes de publicar mudanças.
+
 ## Licenças de terceiros
 
 - Fonte Noto Emoji: SIL Open Font License 1.1 — `licenses/NOTO_EMOJI_OFL.txt`
 - Dados de emoji: Unicode License V3 — `licenses/UNICODE_LICENSE_V3.txt`
+- Mapeamento de pares: MIT — `licenses/EMOJI_MENU_MIT.txt`
+
+## Testar o APK
+
+1. Gere o APK com o Android Studio ou baixe `emoji-fusion-mix-debug-apk` nos
+   artefatos do workflow e instale-o em Android 8.0 ou posterior.
+2. Ative o modo avião e abra o aplicativo para confirmar que catálogo e fonte
+   carregam sem rede.
+3. Crie fusões com 2, 3 e 4 emojis; teste um par do mapa (por exemplo 🌈 + 📰)
+   e uma combinação sem correspondência.
+4. Toque em **Salvar fusão**, abra **Minha coleção** e selecione o item salvo.
+   Toque em **Exportar PNG**: no Android 10+, a imagem vai para
+   `Pictures/Emoji Fusion Mix`; em versões anteriores, escolha o destino no
+   seletor de arquivos.

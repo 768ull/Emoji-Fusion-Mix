@@ -1,10 +1,12 @@
 package com.emojifusionmix;
 
 import android.app.Activity;
-import android.content.ClipData;
-import android.content.ClipboardManager;
+import android.app.AlertDialog;
+import android.content.ContentValues;
 import android.content.Context;
+import android.content.Intent;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
@@ -13,11 +15,15 @@ import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
+import android.provider.MediaStore;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -34,10 +40,13 @@ import org.json.JSONException;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 public final class MainActivity extends Activity {
     private static final int BACKGROUND = Color.rgb(18, 13, 32);
@@ -46,7 +55,10 @@ public final class MainActivity extends Activity {
     private static final int TEXT_MUTED = Color.rgb(183, 170, 205);
     private static final int ACCENT = Color.rgb(202, 177, 255);
     private static final int PAGE_SIZE = 112;
+    private static final int EXPORT_REQUEST_CODE = 4012;
     private static final String ALL_GROUPS = "Todos";
+    private static final String PREFERENCES_NAME = "emoji_fusion_mix";
+    private static final String SAVED_FUSIONS_KEY = "saved_fusions";
 
     private static final String[] GROUPS = {
             ALL_GROUPS,
@@ -64,20 +76,24 @@ public final class MainActivity extends Activity {
     private final List<EmojiItem> catalog = new ArrayList<>();
     private final List<EmojiItem> selected = new ArrayList<>();
     private final List<EmojiItem> visible = new ArrayList<>();
+    private final Set<String> kitchenPairKeys = new HashSet<>();
 
     private Typeface emojiTypeface;
     private LinearLayout selectedSlots;
     private LinearLayout categoryRow;
     private GridView emojiGrid;
+    private TextView saveFusionButton;
+    private TextView exportPngButton;
+    private TextView collectionButton;
     private TextView resultTitle;
     private TextView selectionHint;
     private TextView loadMoreButton;
-    private TextView copyButton;
     private EditText searchField;
     private FusionView fusionView;
     private EmojiAdapter emojiAdapter;
     private String activeGroup = ALL_GROUPS;
     private List<EmojiItem> generatedFusion;
+    private Bitmap pendingExportBitmap;
     private int visibleLimit = PAGE_SIZE;
 
     @Override
@@ -88,6 +104,7 @@ public final class MainActivity extends Activity {
         try {
             emojiTypeface = Typeface.createFromAsset(getAssets(), "NotoColorEmoji.ttf");
             loadEmojiCatalog();
+            loadKitchenPairMap();
         } catch (IOException | JSONException error) {
             throw new IllegalStateException("Não foi possível carregar os emojis offline.", error);
         }
@@ -96,6 +113,7 @@ public final class MainActivity extends Activity {
         refreshSelection();
         refreshCategories();
         refreshEmojiGrid();
+        refreshCollectionButton();
     }
 
     @Override
@@ -104,6 +122,15 @@ public final class MainActivity extends Activity {
         if (hasFocus) {
             enterImmersiveMode();
         }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (pendingExportBitmap != null) {
+            pendingExportBitmap.recycle();
+            pendingExportBitmap = null;
+        }
+        super.onDestroy();
     }
 
     @Override
@@ -138,6 +165,74 @@ public final class MainActivity extends Activity {
             JSONArray entry = entries.getJSONArray(i);
             catalog.add(new EmojiItem(entry.getString(0), entry.getString(1), entry.getString(2)));
         }
+    }
+
+    private void loadKitchenPairMap() throws IOException, JSONException {
+        StringBuilder json = new StringBuilder();
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                getAssets().open("emoji-kitchen-pairs.json"), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                json.append(line);
+            }
+        }
+
+        JSONArray pairs = new JSONArray(json.toString());
+        for (int i = 0; i < pairs.length(); i++) {
+            JSONArray pair = pairs.getJSONArray(i);
+            kitchenPairKeys.add(canonicalPairKey(
+                    normalizeHexSequence(pair.getString(0)),
+                    normalizeHexSequence(pair.getString(1))));
+        }
+    }
+
+    private String normalizeHexSequence(String sequence) {
+        StringBuilder normalized = new StringBuilder();
+        for (String token : sequence.split("-")) {
+            String hex = token.startsWith("u") || token.startsWith("U")
+                    ? token.substring(1) : token;
+            int codePoint = Integer.parseInt(hex, 16);
+            if (codePoint == 0xfe0e || codePoint == 0xfe0f) {
+                continue;
+            }
+            if (normalized.length() > 0) {
+                normalized.append('-');
+            }
+            normalized.append(Integer.toHexString(codePoint));
+        }
+        return normalized.toString();
+    }
+
+    private String emojiCodepointSequence(String emoji) {
+        StringBuilder sequence = new StringBuilder();
+        emoji.codePoints().filter(codePoint -> codePoint != 0xfe0e && codePoint != 0xfe0f)
+                .forEach(codePoint -> {
+                    if (sequence.length() > 0) {
+                        sequence.append('-');
+                    }
+                    sequence.append(Integer.toHexString(codePoint));
+                });
+        return sequence.toString();
+    }
+
+    private String canonicalPairKey(String first, String second) {
+        return first.compareTo(second) <= 0
+                ? first + "|" + second
+                : second + "|" + first;
+    }
+
+    private int mappedPairCount(List<EmojiItem> items) {
+        int count = 0;
+        for (int i = 0; i < items.size(); i++) {
+            String first = emojiCodepointSequence(items.get(i).emoji);
+            for (int j = i + 1; j < items.size(); j++) {
+                String second = emojiCodepointSequence(items.get(j).emoji);
+                if (kitchenPairKeys.contains(canonicalPairKey(first, second))) {
+                    count++;
+                }
+            }
+        }
+        return count;
     }
 
     private View createScreen() {
@@ -183,31 +278,37 @@ public final class MainActivity extends Activity {
         previewParams.bottomMargin = dp(12);
         content.addView(previewCard, previewParams);
 
+        resultTitle = text("Sua criação aparecerá aqui", 13, TEXT_MUTED, true);
+        resultTitle.setGravity(Gravity.CENTER);
+        resultTitle.setPadding(0, dp(10), 0, dp(12));
+        content.addView(resultTitle);
+
         LinearLayout actions = new LinearLayout(this);
         actions.setGravity(Gravity.CENTER_VERTICAL);
         actions.setOrientation(LinearLayout.HORIZONTAL);
-        TextView createButton = actionButton("Criar fusão", ACCENT, BACKGROUND);
-        createButton.setOnClickListener(view -> createFusion());
-        actions.addView(createButton, new LinearLayout.LayoutParams(0, dp(50), 1f));
+        saveFusionButton = actionButton("Salvar fusão", ACCENT, BACKGROUND);
+        saveFusionButton.setOnClickListener(view -> saveFusion());
+        actions.addView(saveFusionButton, new LinearLayout.LayoutParams(0, dp(50), 1f));
 
-        TextView clearButton = actionButton("Limpar", SURFACE, TEXT_PRIMARY);
-        LinearLayout.LayoutParams clearParams = new LinearLayout.LayoutParams(dp(96), dp(50));
-        clearParams.leftMargin = dp(10);
-        actions.addView(clearButton, clearParams);
-        clearButton.setOnClickListener(view -> clearSelection());
+        exportPngButton = actionButton("Exportar PNG", SURFACE, TEXT_PRIMARY);
+        LinearLayout.LayoutParams exportParams = new LinearLayout.LayoutParams(0, dp(50), 1f);
+        exportParams.leftMargin = dp(10);
+        actions.addView(exportPngButton, exportParams);
+        exportPngButton.setOnClickListener(view -> exportFusionPng());
         content.addView(actions);
 
-        resultTitle = text("Sua criação aparecerá aqui", 13, TEXT_MUTED, true);
-        resultTitle.setGravity(Gravity.CENTER);
-        resultTitle.setPadding(0, dp(14), 0, 0);
-        content.addView(resultTitle);
-
-        copyButton = text("Copiar emojis", 13, ACCENT, true);
-        copyButton.setGravity(Gravity.CENTER);
-        copyButton.setPadding(0, dp(8), 0, dp(18));
-        copyButton.setVisibility(View.GONE);
-        copyButton.setOnClickListener(view -> copyFusion());
-        content.addView(copyButton);
+        LinearLayout secondaryActions = new LinearLayout(this);
+        secondaryActions.setGravity(Gravity.CENTER_VERTICAL);
+        secondaryActions.setPadding(0, dp(6), 0, dp(10));
+        collectionButton = text("Minha coleção · 0", 12, ACCENT, true);
+        collectionButton.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
+        collectionButton.setOnClickListener(view -> showCollection());
+        secondaryActions.addView(collectionButton, new LinearLayout.LayoutParams(0, dp(38), 1f));
+        TextView clearButton = text("Limpar seleção", 12, TEXT_MUTED, false);
+        clearButton.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
+        clearButton.setOnClickListener(view -> clearSelection());
+        secondaryActions.addView(clearButton, new LinearLayout.LayoutParams(0, dp(38), 1f));
+        content.addView(secondaryActions);
 
         content.addView(sectionTitle("Escolha seus emojis", "3.963 NO CATÁLOGO"));
         searchField = new EditText(this);
@@ -321,6 +422,7 @@ public final class MainActivity extends Activity {
                 ? "Selecione no mínimo 2 emojis para criar."
                 : count == 4 ? "4 emojis selecionados — mistura completa!"
                 : count + " emojis selecionados — você pode escolher até 4.");
+        updateOutputControls();
         fusionView.invalidate();
         if (emojiAdapter != null) {
             emojiAdapter.notifyDataSetChanged();
@@ -421,42 +523,277 @@ public final class MainActivity extends Activity {
             return;
         }
 
-        generatedFusion = null;
-        resultTitle.setText("Sua criação aparecerá aqui");
-        copyButton.setVisibility(View.GONE);
         refreshSelection();
     }
 
-    private void createFusion() {
-        if (selected.size() < 2 || selected.size() > 4) {
-            Toast.makeText(this, "Escolha de 2 a 4 emojis para criar a fusão.", Toast.LENGTH_SHORT).show();
+    private void updateOutputControls() {
+        boolean hasFusion = selected.size() >= 2 && selected.size() <= 4;
+        generatedFusion = hasFusion ? new ArrayList<>(selected) : null;
+        saveFusionButton.setEnabled(hasFusion);
+        exportPngButton.setEnabled(hasFusion);
+        saveFusionButton.setAlpha(hasFusion ? 1f : 0.45f);
+        exportPngButton.setAlpha(hasFusion ? 1f : 0.45f);
+        if (!hasFusion) {
+            resultTitle.setText("Sua criação aparecerá aqui");
             return;
         }
-        generatedFusion = new ArrayList<>(selected);
-        fusionView.invalidate();
-        resultTitle.setText("Fusão visual criada com " + selected.size() + " emojis");
-        copyButton.setVisibility(View.VISIBLE);
+
+        int knownPairs = mappedPairCount(generatedFusion);
+        resultTitle.setText(knownPairs > 0
+                ? knownPairs + " par(es) encontrados no mapa aberto · composição local."
+                : "Composição local em camadas · nenhum par pré-mapeado.");
     }
 
     private void clearSelection() {
         selected.clear();
-        generatedFusion = null;
-        resultTitle.setText("Sua criação aparecerá aqui");
-        copyButton.setVisibility(View.GONE);
         refreshSelection();
     }
 
-    private void copyFusion() {
-        if (generatedFusion == null || generatedFusion.size() < 2) {
+    private JSONArray readSavedFusions() throws JSONException {
+        String saved = getSharedPreferences(PREFERENCES_NAME, MODE_PRIVATE)
+                .getString(SAVED_FUSIONS_KEY, "[]");
+        return new JSONArray(saved);
+    }
+
+    private void saveFusion() {
+        if (generatedFusion == null) {
             return;
         }
-        StringBuilder output = new StringBuilder();
-        for (EmojiItem item : generatedFusion) {
-            output.append(item.emoji);
+
+        try {
+            JSONArray saved = readSavedFusions();
+            JSONArray fusion = new JSONArray();
+            for (EmojiItem item : generatedFusion) {
+                fusion.put(item.emoji);
+            }
+            if (containsFusion(saved, fusion)) {
+                Toast.makeText(this, "Essa fusão já está na coleção.", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            saved.put(fusion);
+            boolean stored = getSharedPreferences(PREFERENCES_NAME, MODE_PRIVATE)
+                    .edit().putString(SAVED_FUSIONS_KEY, saved.toString()).commit();
+            if (!stored) {
+                Toast.makeText(this, "Não foi possível salvar a fusão.", Toast.LENGTH_LONG).show();
+                return;
+            }
+            refreshCollectionButton();
+            Toast.makeText(this, "Fusão salva na coleção local.", Toast.LENGTH_SHORT).show();
+        } catch (JSONException error) {
+            Toast.makeText(this, "A coleção local não pôde ser lida.", Toast.LENGTH_LONG).show();
         }
-        ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-        clipboard.setPrimaryClip(ClipData.newPlainText("Emoji Fusion Mix", output));
-        Toast.makeText(this, "Emojis copiados!", Toast.LENGTH_SHORT).show();
+    }
+
+    private boolean containsFusion(JSONArray saved, JSONArray candidate) throws JSONException {
+        for (int i = 0; i < saved.length(); i++) {
+            JSONArray existing = saved.getJSONArray(i);
+            if (existing.length() != candidate.length()) {
+                continue;
+            }
+            boolean same = true;
+            for (int j = 0; j < existing.length(); j++) {
+                if (!existing.getString(j).equals(candidate.getString(j))) {
+                    same = false;
+                    break;
+                }
+            }
+            if (same) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void refreshCollectionButton() {
+        try {
+            collectionButton.setText("Minha coleção · " + readSavedFusions().length());
+        } catch (JSONException error) {
+            throw new IllegalStateException("A coleção local está corrompida.", error);
+        }
+    }
+
+    private void showCollection() {
+        final JSONArray saved;
+        try {
+            saved = readSavedFusions();
+        } catch (JSONException error) {
+            Toast.makeText(this, "A coleção local não pôde ser lida.", Toast.LENGTH_LONG).show();
+            return;
+        }
+
+        AlertDialog.Builder dialog = new AlertDialog.Builder(this)
+                .setTitle("Minha coleção")
+                .setNegativeButton("Fechar", null)
+                .setNeutralButton("Esvaziar", (window, which) -> confirmClearCollection());
+        if (saved.length() == 0) {
+            dialog.setMessage("As fusões salvas aparecerão aqui.");
+        } else {
+            CharSequence[] labels = new CharSequence[saved.length()];
+            try {
+                for (int i = 0; i < saved.length(); i++) {
+                    JSONArray fusion = saved.getJSONArray(i);
+                    StringBuilder label = new StringBuilder();
+                    for (int j = 0; j < fusion.length(); j++) {
+                        label.append(fusion.getString(j));
+                    }
+                    labels[i] = label.toString();
+                }
+            } catch (JSONException error) {
+                Toast.makeText(this, "A coleção local não pôde ser lida.", Toast.LENGTH_LONG).show();
+                return;
+            }
+            dialog.setItems(labels, (window, index) -> restoreFusion(saved, index));
+        }
+        dialog.show();
+    }
+
+    private void restoreFusion(JSONArray saved, int index) {
+        try {
+            JSONArray fusion = saved.getJSONArray(index);
+            selected.clear();
+            for (int i = 0; i < fusion.length(); i++) {
+                String emoji = fusion.getString(i);
+                EmojiItem item = findEmoji(emoji);
+                if (item == null) {
+                    Toast.makeText(this, "Um emoji salvo não está mais no catálogo.", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                selected.add(item);
+            }
+            refreshSelection();
+        } catch (JSONException error) {
+            Toast.makeText(this, "A fusão salva não pôde ser aberta.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private EmojiItem findEmoji(String emoji) {
+        for (EmojiItem item : catalog) {
+            if (item.emoji.equals(emoji)) {
+                return item;
+            }
+        }
+        return null;
+    }
+
+    private void confirmClearCollection() {
+        new AlertDialog.Builder(this)
+                .setTitle("Esvaziar coleção?")
+                .setMessage("As fusões salvas serão removidas deste aparelho.")
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Esvaziar", (dialog, which) -> {
+                    boolean cleared = getSharedPreferences(PREFERENCES_NAME, MODE_PRIVATE)
+                            .edit().remove(SAVED_FUSIONS_KEY).commit();
+                    if (cleared) {
+                        refreshCollectionButton();
+                        Toast.makeText(this, "Coleção apagada.", Toast.LENGTH_SHORT).show();
+                    } else {
+                        Toast.makeText(this, "Não foi possível apagar a coleção.", Toast.LENGTH_LONG).show();
+                    }
+                })
+                .show();
+    }
+
+    private void exportFusionPng() {
+        if (generatedFusion == null) {
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            savePngToGallery();
+        } else {
+            createPngDocument();
+        }
+    }
+
+    private Bitmap createFusionBitmap() {
+        int sourceWidth = fusionView.getWidth();
+        int sourceHeight = fusionView.getHeight();
+        if (sourceWidth <= 0 || sourceHeight <= 0) {
+            throw new IllegalStateException("A prévia da fusão ainda não está pronta.");
+        }
+        int outputWidth = 1024;
+        int outputHeight = Math.round(outputWidth * sourceHeight / (float) sourceWidth);
+        Bitmap bitmap = Bitmap.createBitmap(outputWidth, outputHeight, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bitmap);
+        canvas.scale(outputWidth / (float) sourceWidth, outputHeight / (float) sourceHeight);
+        fusionView.draw(canvas);
+        return bitmap;
+    }
+
+    private void savePngToGallery() {
+        Bitmap bitmap = createFusionBitmap();
+        Uri imageUri = null;
+        try {
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.Images.Media.DISPLAY_NAME, "emoji-fusion-" + System.currentTimeMillis() + ".png");
+            values.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
+            values.put(MediaStore.Images.Media.RELATIVE_PATH,
+                    Environment.DIRECTORY_PICTURES + "/Emoji Fusion Mix");
+            values.put(MediaStore.Images.Media.IS_PENDING, 1);
+            imageUri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+            if (imageUri == null) {
+                throw new IOException("O sistema não criou o arquivo PNG.");
+            }
+            try (OutputStream output = getContentResolver().openOutputStream(imageUri)) {
+                if (output == null || !bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) {
+                    throw new IOException("Não foi possível gravar o PNG.");
+                }
+            }
+            ContentValues published = new ContentValues();
+            published.put(MediaStore.Images.Media.IS_PENDING, 0);
+            if (getContentResolver().update(imageUri, published, null, null) == 0) {
+                throw new IOException("A imagem não pôde ser publicada na galeria.");
+            }
+            Toast.makeText(this, "PNG salvo na galeria.", Toast.LENGTH_SHORT).show();
+        } catch (IOException | SecurityException error) {
+            if (imageUri != null) {
+                getContentResolver().delete(imageUri, null, null);
+            }
+            Toast.makeText(this, "Falha ao exportar o PNG.", Toast.LENGTH_LONG).show();
+        } finally {
+            bitmap.recycle();
+        }
+    }
+
+    private void createPngDocument() {
+        pendingExportBitmap = createFusionBitmap();
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("image/png");
+        intent.putExtra(Intent.EXTRA_TITLE, "emoji-fusion-" + System.currentTimeMillis() + ".png");
+        try {
+            startActivityForResult(intent, EXPORT_REQUEST_CODE);
+        } catch (android.content.ActivityNotFoundException error) {
+            pendingExportBitmap.recycle();
+            pendingExportBitmap = null;
+            Toast.makeText(this, "Nenhum seletor de arquivos está disponível.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != EXPORT_REQUEST_CODE) {
+            return;
+        }
+        Bitmap bitmap = pendingExportBitmap;
+        pendingExportBitmap = null;
+        if (bitmap == null) {
+            return;
+        }
+        try {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                try (OutputStream output = getContentResolver().openOutputStream(data.getData())) {
+                    if (output == null || !bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) {
+                        throw new IOException("Não foi possível gravar o PNG.");
+                    }
+                }
+                Toast.makeText(this, "PNG exportado.", Toast.LENGTH_SHORT).show();
+            }
+        } catch (IOException | SecurityException error) {
+            Toast.makeText(this, "Falha ao exportar o PNG.", Toast.LENGTH_LONG).show();
+        } finally {
+            bitmap.recycle();
+        }
     }
 
     private TextView actionButton(String label, int background, int foreground) {
@@ -526,6 +863,7 @@ public final class MainActivity extends Activity {
         private final Paint outlinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint emojiPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint sparklePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint mapLabelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF bounds = new RectF();
         private final int[][] palettes = {
                 {Color.rgb(255, 154, 158), Color.rgb(123, 92, 250)},
@@ -544,6 +882,10 @@ public final class MainActivity extends Activity {
             emojiPaint.setTextAlign(Paint.Align.CENTER);
             emojiPaint.setTypeface(emojiTypeface);
             sparklePaint.setColor(0x99FFFFFF);
+            mapLabelPaint.setColor(0xEEFFFFFF);
+            mapLabelPaint.setTypeface(Typeface.DEFAULT_BOLD);
+            mapLabelPaint.setTextSize(dp(10));
+            mapLabelPaint.setTextAlign(Paint.Align.CENTER);
         }
 
         @Override
@@ -552,6 +894,7 @@ public final class MainActivity extends Activity {
             float width = getWidth();
             float height = getHeight();
             List<EmojiItem> items = generatedFusion == null ? selected : generatedFusion;
+            boolean hasMappedPair = mappedPairCount(items) > 0;
             int hash = 0;
             for (EmojiItem item : items) {
                 hash = 31 * hash + item.emoji.hashCode();
@@ -566,6 +909,9 @@ public final class MainActivity extends Activity {
             canvas.drawCircle(width * 0.16f, height * 0.2f, dp(4), sparklePaint);
             canvas.drawCircle(width * 0.83f, height * 0.77f, dp(6), sparklePaint);
             canvas.drawCircle(width * 0.78f, height * 0.18f, dp(3), sparklePaint);
+            if (hasMappedPair) {
+                canvas.drawText("PAR DO MAPA ABERTO", width / 2f, dp(18), mapLabelPaint);
+            }
 
             if (items.isEmpty()) {
                 Paint hintPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -578,14 +924,16 @@ public final class MainActivity extends Activity {
 
             float[][] positions;
             if (items.size() == 2) {
-                positions = new float[][]{{0.36f, 0.5f}, {0.64f, 0.5f}};
+                positions = hasMappedPair
+                        ? new float[][]{{0.43f, 0.51f}, {0.57f, 0.51f}}
+                        : new float[][]{{0.36f, 0.5f}, {0.64f, 0.5f}};
             } else if (items.size() == 3) {
                 positions = new float[][]{{0.32f, 0.39f}, {0.68f, 0.39f}, {0.5f, 0.69f}};
             } else {
                 positions = new float[][]{{0.34f, 0.35f}, {0.66f, 0.35f}, {0.34f, 0.68f}, {0.66f, 0.68f}};
             }
 
-            float radius = items.size() == 4 ? dp(33) : dp(41);
+            float radius = items.size() == 4 ? dp(33) : hasMappedPair ? dp(44) : dp(41);
             emojiPaint.setTextSize(items.size() == 4 ? dp(33) : dp(42));
             Paint.FontMetrics metrics = emojiPaint.getFontMetrics();
             float textOffset = -(metrics.ascent + metrics.descent) / 2f;
