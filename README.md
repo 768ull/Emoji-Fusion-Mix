@@ -5,10 +5,13 @@ Unicode Emoji 18.0 e a fonte colorida Noto Emoji ficam dentro do APK, então a
 seleção e a criação continuam disponíveis sem conexão.
 
 Escolha de 2 a 4 emojis, pesquise pelo nome em inglês ou navegue pelas
-categorias. Pares listados no índice aberto recebem prioridade; pares não
-listados e seleções de 3 ou 4 itens usam composição local em camadas. Salve
-criações na coleção do aparelho e exporte PNG para a galeria. O aplicativo
-requer Android 8.0 (API 26) ou superior.
+categorias e toque em **Fazer fusão** para criar o resultado. O botão de criar
+fica desativado até haver pelo menos dois emojis selecionados; salvar e exportar
+ficam disponíveis depois da criação. Pares listados no índice aberto recebem
+uma sobreposição visual mais próxima; pares não listados e seleções de 3 ou 4
+itens também são compostos localmente em camadas. Salve criações na coleção do
+aparelho e exporte PNG para a galeria. O aplicativo requer Android 8.0 (API 26)
+ou superior.
 
 ## Gerar o APK
 
@@ -50,6 +53,21 @@ foi consultado como referência (MIT), mas também depende de imagens remotas.
 Este app sempre compõe os emojis localmente e não afirma gerar adesivos oficiais
 do Google.
 
+### Fluxo de criação e referências
+
+O fluxo foi ajustado para exigir que a pessoa selecione de 2 a 4 emojis e toque
+em **Fazer fusão**; só então a prévia é criada e as ações de salvar/exportar são
+liberadas. A pesquisa pública em
+[Google-Emoji-Kitchen-Research](https://github.com/UCYT5040/Google-Emoji-Kitchen-Research)
+descreve adesivos pré-gerados em cache e uma consulta aos servidores Google
+quando a combinação não está no cache. O README de
+[EmojisMixer](https://github.com/PranavPurwar/EmojisMixer) também descreve uso da
+API do Emoji Kitchen. Isso indica que a experiência oficial depende de arte
+específica por par, não de uma regra genérica que transforme qualquer glifo em
+um adesivo novo. Não copiamos código ou imagens desses projetos; sem um pacote
+de arte com licença redistribuível, a prévia deste app é uma composição visual
+offline, e não o adesivo oficial do Google.
+
 ### Atualizar os dados abertos
 
 O catálogo Unicode e a tabela de pares estão versionados dentro do projeto e
@@ -81,8 +99,8 @@ Revise o diff do JSON e mantenha o aviso MIT antes de publicar mudanças.
    artefatos do workflow e instale-o em Android 8.0 ou posterior.
 2. Ative o modo avião e abra o aplicativo para confirmar que catálogo e fonte
    carregam sem rede.
-3. Crie fusões com 2, 3 e 4 emojis; teste um par do mapa (por exemplo 🌈 + 📰)
-   e uma combinação sem correspondência.
+3. Selecione 2, 3 e 4 emojis e toque em **Fazer fusão** para cada resultado;
+   teste um par do mapa (por exemplo 🌈 + 📰) e uma combinação sem correspondência.
 4. Toque em **Salvar fusão**, abra **Minha coleção** e selecione o item salvo.
    Toque em **Exportar PNG**: no Android 10+, a imagem vai para
    `Pictures/Emoji Fusion Mix`; em versões anteriores, escolha o destino no

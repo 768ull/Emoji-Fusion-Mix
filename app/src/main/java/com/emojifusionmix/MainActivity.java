@@ -43,6 +43,7 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -82,6 +83,7 @@ public final class MainActivity extends Activity {
     private LinearLayout selectedSlots;
     private LinearLayout categoryRow;
     private GridView emojiGrid;
+    private TextView createFusionButton;
     private TextView saveFusionButton;
     private TextView exportPngButton;
     private TextView collectionButton;
@@ -253,7 +255,7 @@ public final class MainActivity extends Activity {
         title.setPadding(0, dp(7), 0, 0);
         content.addView(title);
 
-        TextView subtitle = text("Combine de 2 a 4 emojis e crie uma mistura visual.", 14, TEXT_MUTED, false);
+        TextView subtitle = text("Escolha de 2 a 4 emojis e toque em Fazer fusão.", 14, TEXT_MUTED, false);
         subtitle.setPadding(0, dp(5), 0, dp(20));
         content.addView(subtitle);
 
@@ -263,9 +265,16 @@ public final class MainActivity extends Activity {
         selectedSlots.setPadding(0, dp(12), 0, dp(4));
         content.addView(selectedSlots);
 
-        selectionHint = text("Selecione no mínimo 2 emojis para criar.", 12, TEXT_MUTED, false);
+        selectionHint = text("Selecione de 2 a 4 emojis para criar uma fusão.", 12, TEXT_MUTED, false);
         selectionHint.setPadding(0, dp(4), 0, dp(12));
         content.addView(selectionHint);
+
+        createFusionButton = actionButton("Fazer fusão", ACCENT, BACKGROUND);
+        createFusionButton.setOnClickListener(view -> createFusion());
+        LinearLayout.LayoutParams createParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(52));
+        createParams.bottomMargin = dp(12);
+        content.addView(createFusionButton, createParams);
 
         FrameLayout previewCard = new FrameLayout(this);
         previewCard.setBackground(rounded(SURFACE, dp(22)));
@@ -523,29 +532,53 @@ public final class MainActivity extends Activity {
             return;
         }
 
+        generatedFusion = null;
         refreshSelection();
     }
 
     private void updateOutputControls() {
-        boolean hasFusion = selected.size() >= 2 && selected.size() <= 4;
-        generatedFusion = hasFusion ? new ArrayList<>(selected) : null;
+        boolean canCreateFusion = selected.size() >= 2 && selected.size() <= 4;
+        boolean hasFusion = generatedFusion != null && generatedFusion.equals(selected);
+        if (!hasFusion) {
+            generatedFusion = null;
+        }
+
+        createFusionButton.setEnabled(canCreateFusion);
+        createFusionButton.setAlpha(canCreateFusion ? 1f : 0.45f);
         saveFusionButton.setEnabled(hasFusion);
         exportPngButton.setEnabled(hasFusion);
         saveFusionButton.setAlpha(hasFusion ? 1f : 0.45f);
         exportPngButton.setAlpha(hasFusion ? 1f : 0.45f);
         if (!hasFusion) {
-            resultTitle.setText("Sua criação aparecerá aqui");
+            resultTitle.setText(canCreateFusion
+                    ? "Toque em Fazer fusão para gerar o resultado."
+                    : "Sua criação aparecerá aqui");
+            fusionView.invalidate();
             return;
         }
 
         int knownPairs = mappedPairCount(generatedFusion);
         resultTitle.setText(knownPairs > 0
-                ? knownPairs + " par(es) encontrados no mapa aberto · composição local."
-                : "Composição local em camadas · nenhum par pré-mapeado.");
+                ? knownPairs + " par(es) do mapa aberto · fusão composta offline."
+                : "Fusão composta localmente em camadas.");
+        fusionView.invalidate();
+    }
+
+    private void createFusion() {
+        if (selected.size() < 2 || selected.size() > 4) {
+            Toast.makeText(this, "Escolha de 2 a 4 emojis antes de fazer a fusão.",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        generatedFusion = new ArrayList<>(selected);
+        updateOutputControls();
+        Toast.makeText(this, "Fusão criada offline.", Toast.LENGTH_SHORT).show();
     }
 
     private void clearSelection() {
         selected.clear();
+        generatedFusion = null;
         refreshSelection();
     }
 
@@ -660,6 +693,7 @@ public final class MainActivity extends Activity {
                 }
                 selected.add(item);
             }
+            generatedFusion = new ArrayList<>(selected);
             refreshSelection();
         } catch (JSONException error) {
             Toast.makeText(this, "A fusão salva não pôde ser aberta.", Toast.LENGTH_LONG).show();
@@ -893,7 +927,8 @@ public final class MainActivity extends Activity {
             super.onDraw(canvas);
             float width = getWidth();
             float height = getHeight();
-            List<EmojiItem> items = generatedFusion == null ? selected : generatedFusion;
+            List<EmojiItem> items = generatedFusion == null
+                    ? Collections.emptyList() : generatedFusion;
             boolean hasMappedPair = mappedPairCount(items) > 0;
             int hash = 0;
             for (EmojiItem item : items) {
@@ -925,12 +960,12 @@ public final class MainActivity extends Activity {
             float[][] positions;
             if (items.size() == 2) {
                 positions = hasMappedPair
-                        ? new float[][]{{0.43f, 0.51f}, {0.57f, 0.51f}}
-                        : new float[][]{{0.36f, 0.5f}, {0.64f, 0.5f}};
+                        ? new float[][]{{0.41f, 0.51f}, {0.59f, 0.51f}}
+                        : new float[][]{{0.44f, 0.52f}, {0.56f, 0.48f}};
             } else if (items.size() == 3) {
-                positions = new float[][]{{0.32f, 0.39f}, {0.68f, 0.39f}, {0.5f, 0.69f}};
+                positions = new float[][]{{0.42f, 0.43f}, {0.58f, 0.43f}, {0.5f, 0.58f}};
             } else {
-                positions = new float[][]{{0.34f, 0.35f}, {0.66f, 0.35f}, {0.34f, 0.68f}, {0.66f, 0.68f}};
+                positions = new float[][]{{0.43f, 0.45f}, {0.57f, 0.45f}, {0.43f, 0.57f}, {0.57f, 0.57f}};
             }
 
             float radius = items.size() == 4 ? dp(33) : hasMappedPair ? dp(44) : dp(41);
