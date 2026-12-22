@@ -303,7 +303,7 @@ public final class MainActivity extends Activity {
     }
 
     private void loadKitchenImageForFusion() {
-        if (!fusionArtworkReady || generatedFusion == null || generatedFusion.size() != 2) return;
+        if (generatedFusion == null || generatedFusion.size() != 2) return;
         EmojiKitchenCombo combo = findKitchenCombo(
                 generatedFusion.get(0).emoji, generatedFusion.get(1).emoji);
         if (combo == null) {
@@ -328,7 +328,7 @@ public final class MainActivity extends Activity {
                 connection.setReadTimeout(15000);
                 connection.setRequestMethod("GET");
                 connection.setInstanceFollowRedirects(true);
-                connection.setRequestProperty("User-Agent", "EmojiFusionMix/1.1 Android");
+                connection.setRequestProperty("User-Agent", "EmojiFusionMix/1.2 Android");
                 connection.setRequestProperty("Accept", "image/png,image/*");
                 if (connection.getResponseCode() != HttpURLConnection.HTTP_OK) {
                     throw new IOException("Não foi possível carregar a imagem.");
@@ -706,7 +706,9 @@ public final class MainActivity extends Activity {
             resultTitle.setText(canCreateFusion
                     ? "Toque em Fazer fusão para buscar o adesivo da dupla."
                     : "Sua criação aparecerá aqui.");
-            fusionView.clearRemoteImage();
+            if (generatedFusion == null || generatedFusion.size() != 2) {
+                fusionView.clearRemoteImage();
+            }
         }
     }
 
@@ -843,6 +845,7 @@ public final class MainActivity extends Activity {
                         Toast.LENGTH_LONG).show();
                 return;
             }
+            fusionArtworkReady = false;
             selected.clear();
             for (int i = 0; i < fusion.length(); i++) {
                 String emoji = fusion.getString(i);
