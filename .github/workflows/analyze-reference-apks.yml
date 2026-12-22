@@ -1,0 +1,194 @@
+name: Analyze reference emoji APKs
+
+on:
+  push:
+    branches:
+      - analysis/apk-reference
+    paths:
+      - .github/workflows/analyze-reference-apks.yml
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Download reference APK and XAPK files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: arquivos-de-referencia-2026-12-22
+        run: |
+          mkdir -p reference-apks analysis-report/apps
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir reference-apks
+          echo "Downloaded assets:"
+          ls -lh reference-apks
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install JADX
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          URL="$(gh api repos/skylot/jadx/releases/latest --jq '.assets[] | select(.name | test("^jadx-[0-9].*\\.zip$")) | .browser_download_url' | head -n 1)"
+          test -n "$URL"
+          curl -fL "$URL" -o /tmp/jadx.zip
+          mkdir -p /tmp/jadx
+          unzip -q /tmp/jadx.zip -d /tmp/jadx
+          JADX="$(find /tmp/jadx -type f -path '*/bin/jadx' | head -n 1)"
+          test -n "$JADX"
+          chmod +x "$JADX"
+          echo "JADX=$JADX" >> "$GITHUB_ENV"
+          "$JADX" --version
+
+      - name: Extract and decompile every package
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, zipfile, subprocess, json, re, shutil
+          root = pathlib.Path("reference-apks")
+          out = pathlib.Path("analysis-report/apps")
+          out.mkdir(parents=True, exist_ok=True)
+          packages = []
+          for item in sorted(root.iterdir()):
+              if item.suffix.lower() == ".apk":
+                  packages.append((item.stem, item))
+              elif item.suffix.lower() == ".xapk":
+                  folder = out / (item.stem + "_xapk_contents")
+                  folder.mkdir(parents=True, exist_ok=True)
+                  try:
+                      with zipfile.ZipFile(item) as z:
+                          z.extractall(folder)
+                  except Exception as e:
+                      (folder / "EXTRACTION_ERROR.txt").write_text(str(e))
+                  for apk in sorted(folder.rglob("*.apk")):
+                      packages.append((item.stem + "__" + apk.stem, apk))
+          print("Packages to inspect:", len(packages))
+          for idx, (name, apk) in enumerate(packages, 1):
+              dest = out / name
+              print(f"[{idx}/{len(packages)}] Decompiling {apk} -> {dest}")
+              cmd = [os.environ["JADX"], "--show-bad-code", "--threads-count", "2", "-d", str(dest), str(apk)]
+              result = subprocess.run(cmd, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+              (out / (name + "_jadx.log")).write_text(result.stdout[-20000:])
+              (out / (name + "_jadx.exit")).write_text(str(result.returncode))
+              if result.returncode != 0:
+                  print("JADX returned", result.returncode, "for", name)
+          PY
+
+      - name: Build source, UI, and behavior inventory
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, json, zipfile, xml.etree.ElementTree as ET, collections, os
+          root=pathlib.Path("reference-apks")
+          apps=pathlib.Path("analysis-report/apps")
+          report=pathlib.Path("analysis-report/REPORT.md")
+          lines=["# Emoji Fusion Mix — análise técnica dos APKs de referência","",
+                 "Esta análise foi gerada a partir dos binários enviados na Release. A decompilação é aproximada: nomes ofuscados, código nativo, Unity/il2cpp e conteúdo protegido podem limitar o que é legível.",""]
+          patterns={
+            "emoji/mix/merge/sticker/fusion":r"emoji|kitchen|sticker|fusion|merge|mixer|combine|blend",
+            "screens/navigation/layout":r"activity|fragment|viewmodel|compose|layout|navigation|screen|home|result|gallery|collection",
+            "animation/effects":r"anim|motion|transition|lottie|shimmer|particle|spark|canvas|shader|effect",
+            "network/backend":r"retrofit|okhttp|http|https|firebase|graphql|websocket|api|gstatic|tenor",
+            "local data/storage":r"sqlite|roomdatabase|sharedpreferences|datastore|realm|jsonreader|assetsmanager"
+          }
+          def local(tag): return '{http://schemas.android.com/apk/res/android}'+tag
+          def inventory_apk(apk):
+            data={"manifest":None,"entries":[]}
+            try:
+              with zipfile.ZipFile(apk) as z:
+                names=z.namelist()
+                data["entries"]=names
+                if "AndroidManifest.xml" in names: data["manifest"]="binary manifest present"
+            except Exception as e:data["zip_error"]=str(e)
+            return data
+          def parse_manifest(path):
+            if not path.exists():return None
+            try:
+              r=ET.parse(path).getroot()
+              return {"package":r.attrib.get("package"),"versionCode":r.attrib.get(local("versionCode")),"versionName":r.attrib.get(local("versionName")),
+                "permissions":[e.attrib.get(local("name")) for e in r.findall("uses-permission")],
+                "activities":[e.attrib.get(local("name")) for e in r.findall(".//activity")],
+                "services":[e.attrib.get(local("name")) for e in r.findall(".//service")],
+                "receivers":[e.attrib.get(local("name")) for e in r.findall(".//receiver")]}
+            except Exception as e:return {"parse_error":str(e)}
+          for apk in sorted(root.glob("*")):
+            if apk.suffix.lower() not in (".apk",".xapk"):continue
+            key=apk.stem
+            candidates=[p for p in apps.iterdir() if p.is_dir() and (p.name==key or p.name.startswith(key+"__"))]
+            lines += [f"## {key}","",f"- Arquivo: `{apk.name}` ({apk.stat().st_size:,} bytes)"]
+            inv=inventory_apk(apk)
+            if apk.suffix.lower()==".xapk":
+              lines.append("- Tipo: XAPK/contêiner de splits; ver inventário extraído.")
+            for c in candidates:
+              manifest=parse_manifest(c/"resources/AndroidManifest.xml")
+              if manifest:
+                lines.append(f"- Pacote: `{manifest.get('package')}`; versão: `{manifest.get('versionName')}` (code {manifest.get('versionCode')}).")
+                for k in ("permissions","activities","services","receivers"):
+                  vals=manifest.get(k) or []
+                  if vals: lines.append(f"- {k.title()}: "+", ".join(f"`{x}`" for x in vals[:30]))
+              src=c/"sources"
+              files=list(src.rglob("*.java"))+list(src.rglob("*.kt")) if src.exists() else []
+              lines.append(f"- Fontes decompiladas: {len(files):,} arquivos Java/Kotlin.")
+              resources=c/"resources"
+              layouts=list(resources.rglob("*.xml")) if resources.exists() else []
+              lines.append(f"- Recursos XML: {len(layouts):,} arquivos.")
+              for label,pat in patterns.items():
+                rx=re.compile(pat,re.I); hits=[]
+                for f in files:
+                  try:
+                    txt=f.read_text(errors="ignore")
+                    if rx.search(f.name) or rx.search(txt):
+                      # Keep the list concise and prioritize files with multiple hits.
+                      score=len(rx.findall(f.name+" "+txt))
+                      hits.append((score,f,txt))
+                  except Exception:pass
+                hits.sort(key=lambda x:(x[0],len(x[2])),reverse=True)
+                lines.append(f"### {label} — arquivos mais relevantes")
+                if not hits: lines.append("- Nenhum arquivo legível identificado.")
+                else:
+                  for score,f,txt in hits[:18]:
+                    lines.append(f"- `{f.relative_to(c)}` (sinais: {score})")
+                  # Include compact excerpts from the top candidate files, preserving implementation clues.
+                  excerpt_dir=pathlib.Path("analysis-report/key-sources")/key/label.replace("/","_")
+                  excerpt_dir.mkdir(parents=True,exist_ok=True)
+                  for _,f,txt in hits[:8]:
+                    dst=excerpt_dir/(f.name+".txt")
+                    dst.write_text(txt[:35000])
+              if resources.exists():
+                groups=collections.Counter()
+                for f in resources.rglob("*"):
+                  if f.is_file():
+                    rel=f.relative_to(resources).as_posix()
+                    top=rel.split("/")[0] if "/" in rel else rel
+                    groups[top]+=1
+                lines.append("### Inventário de recursos")
+                lines.append(", ".join(f"`{k}`: {v}" for k,v in groups.most_common(35)))
+              # External endpoints/domains from decompiled text.
+              domains=collections.Counter()
+              for f in files:
+                try:
+                  txt=f.read_text(errors="ignore")
+                  for d in re.findall(r"https?://([A-Za-z0-9._:-]+)",txt):domains[d]+=1
+                except Exception:pass
+              if domains:
+                lines.append("### Hosts encontrados no código")
+                lines.append(", ".join(f"`{d}` ({n})" for d,n in domains.most_common(30)))
+            lines.append("")
+          report.write_text("\n".join(lines),encoding="utf-8")
+          print(report.read_text()[:20000])
+          PY
+
+      - name: Upload analysis report and selected decompiled sources
+        uses: actions/upload-artifact@v4
+        with:
+          name: emoji-fusion-apk-analysis
+          path: |
+            analysis-report/REPORT.md
+            analysis-report/apps/
+            analysis-report/key-sources/
+          if-no-files-found: error
+          retention-days: 14
