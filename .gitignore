@@ -33,3 +33,7 @@ google-services.json
 
 # Android Profiling
 *.hprof
+
+# Python utility cache
+__pycache__/
+*.py[cod]
