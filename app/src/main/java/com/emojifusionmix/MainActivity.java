@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
@@ -19,6 +20,8 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.Gravity;
@@ -36,25 +39,35 @@ import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONException;
+import org.json.JSONObject;
 
 import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
+import java.util.Map;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
-    private static final int BACKGROUND = Color.rgb(18, 13, 32);
-    private static final int SURFACE = Color.rgb(34, 26, 53);
-    private static final int TEXT_PRIMARY = Color.rgb(250, 247, 255);
-    private static final int TEXT_MUTED = Color.rgb(183, 170, 205);
-    private static final int ACCENT = Color.rgb(202, 177, 255);
+    private static final int BACKGROUND = Color.rgb(11, 15, 31);
+    private static final int SURFACE = Color.rgb(26, 32, 57);
+    private static final int TEXT_PRIMARY = Color.rgb(247, 249, 255);
+    private static final int TEXT_MUTED = Color.rgb(168, 179, 205);
+    private static final int ACCENT = Color.rgb(174, 143, 255);
+    private static final int ACCENT_SECONDARY = Color.rgb(92, 211, 221);
     private static final int PAGE_SIZE = 112;
     private static final int EXPORT_REQUEST_CODE = 4012;
     private static final String ALL_GROUPS = "Todos";
@@ -77,7 +90,13 @@ public final class MainActivity extends Activity {
     private final List<EmojiItem> catalog = new ArrayList<>();
     private final List<EmojiItem> selected = new ArrayList<>();
     private final List<EmojiItem> visible = new ArrayList<>();
-    private final Set<String> kitchenPairKeys = new HashSet<>();
+    private JSONObject kitchenCompatibility;
+    private JSONArray kitchenEmojiTable;
+    private JSONArray kitchenDateTable;
+    private final Map<String, String> kitchenEmojiKeys = new HashMap<>();
+    private final ExecutorService imageExecutor = Executors.newSingleThreadExecutor();
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private int fusionRequestId = 0;
 
     private Typeface emojiTypeface;
     private LinearLayout selectedSlots;
@@ -106,7 +125,7 @@ public final class MainActivity extends Activity {
         try {
             emojiTypeface = Typeface.createFromAsset(getAssets(), "NotoColorEmoji.ttf");
             loadEmojiCatalog();
-            loadKitchenPairMap();
+            loadKitchenCompatibilityData();
         } catch (IOException | JSONException error) {
             throw new IllegalStateException("Não foi possível carregar os emojis offline.", error);
         }
@@ -128,6 +147,11 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        fusionRequestId++;
+        imageExecutor.shutdownNow();
+        if (fusionView != null) {
+            fusionView.releaseRemoteImage();
+        }
         if (pendingExportBitmap != null) {
             pendingExportBitmap.recycle();
             pendingExportBitmap = null;
@@ -169,22 +193,21 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void loadKitchenPairMap() throws IOException, JSONException {
+    private void loadKitchenCompatibilityData() throws IOException, JSONException {
         StringBuilder json = new StringBuilder();
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(
-                getAssets().open("emoji-kitchen-pairs.json"), StandardCharsets.UTF_8))) {
+                getAssets().open("emoji-kitchen-compatibility.json"), StandardCharsets.UTF_8))) {
             String line;
-            while ((line = reader.readLine()) != null) {
-                json.append(line);
-            }
+            while ((line = reader.readLine()) != null) json.append(line);
         }
 
-        JSONArray pairs = new JSONArray(json.toString());
-        for (int i = 0; i < pairs.length(); i++) {
-            JSONArray pair = pairs.getJSONArray(i);
-            kitchenPairKeys.add(canonicalPairKey(
-                    normalizeHexSequence(pair.getString(0)),
-                    normalizeHexSequence(pair.getString(1))));
+        kitchenCompatibility = new JSONObject(json.toString());
+        kitchenEmojiTable = kitchenCompatibility.getJSONArray("$e");
+        kitchenDateTable = kitchenCompatibility.getJSONArray("$d");
+        Iterator<String> keys = kitchenCompatibility.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            if (!key.startsWith("$")) kitchenEmojiKeys.put(normalizeHexSequence(key), key);
         }
     }
 
@@ -194,12 +217,8 @@ public final class MainActivity extends Activity {
             String hex = token.startsWith("u") || token.startsWith("U")
                     ? token.substring(1) : token;
             int codePoint = Integer.parseInt(hex, 16);
-            if (codePoint == 0xfe0e || codePoint == 0xfe0f) {
-                continue;
-            }
-            if (normalized.length() > 0) {
-                normalized.append('-');
-            }
+            if (codePoint == 0xfe0e || codePoint == 0xfe0f) continue;
+            if (normalized.length() > 0) normalized.append('-');
             normalized.append(Integer.toHexString(codePoint));
         }
         return normalized.toString();
@@ -207,98 +226,203 @@ public final class MainActivity extends Activity {
 
     private String emojiCodepointSequence(String emoji) {
         StringBuilder sequence = new StringBuilder();
-        emoji.codePoints().filter(codePoint -> codePoint != 0xfe0e && codePoint != 0xfe0f)
-                .forEach(codePoint -> {
-                    if (sequence.length() > 0) {
-                        sequence.append('-');
-                    }
-                    sequence.append(Integer.toHexString(codePoint));
-                });
+        emoji.codePoints().filter(cp -> cp != 0xfe0e && cp != 0xfe0f).forEach(cp -> {
+            if (sequence.length() > 0) sequence.append('-');
+            sequence.append(Integer.toHexString(cp));
+        });
         return sequence.toString();
     }
 
-    private String canonicalPairKey(String first, String second) {
-        return first.compareTo(second) <= 0
-                ? first + "|" + second
-                : second + "|" + first;
+    private String codepointValueAt(int index) throws JSONException {
+        Object value = kitchenEmojiTable.get(index);
+        if (value instanceof Number) {
+            return Long.toHexString(((Number) value).longValue());
+        }
+        return String.valueOf(value).toLowerCase(Locale.ROOT);
     }
 
-    private int mappedPairCount(List<EmojiItem> items) {
-        int count = 0;
-        for (int i = 0; i < items.size(); i++) {
-            String first = emojiCodepointSequence(items.get(i).emoji);
-            for (int j = i + 1; j < items.size(); j++) {
-                String second = emojiCodepointSequence(items.get(j).emoji);
-                if (kitchenPairKeys.contains(canonicalPairKey(first, second))) {
-                    count++;
+    private EmojiKitchenCombo findKitchenCombo(String firstEmoji, String secondEmoji) {
+        if (kitchenCompatibility == null) return null;
+        String first = emojiCodepointSequence(firstEmoji);
+        String second = emojiCodepointSequence(secondEmoji);
+        String firstAnchor = kitchenEmojiKeys.get(first);
+        String secondAnchor = kitchenEmojiKeys.get(second);
+        if (firstAnchor == null || secondAnchor == null) return null;
+
+        EmojiKitchenCombo direct = findAnchoredCombo(firstAnchor, second);
+        EmojiKitchenCombo reverse = findAnchoredCombo(secondAnchor, first);
+        if (direct == null) return reverse;
+        if (reverse == null) return direct;
+        return direct.date.compareTo(reverse.date) >= 0 ? direct : reverse;
+    }
+
+    private EmojiKitchenCombo findAnchoredCombo(String anchor, String target) {
+        JSONArray records = kitchenCompatibility.optJSONArray(anchor);
+        if (records == null) return null;
+        EmojiKitchenCombo newest = null;
+        try {
+            for (int i = 0; i < records.length(); i++) {
+                JSONArray record = records.getJSONArray(i);
+                int encodedIndex = record.getInt(0);
+                int emojiIndex = encodedIndex < 0 ? ~encodedIndex : encodedIndex;
+                if (emojiIndex < 0 || emojiIndex >= kitchenEmojiTable.length()) continue;
+                String other = codepointValueAt(emojiIndex);
+                if (!normalizeHexSequence(other).equals(target)) continue;
+
+                String date = kitchenDateTable.get(record.getInt(1)).toString();
+                String left = encodedIndex < 0 ? other : anchor;
+                String right = encodedIndex < 0 ? anchor : other;
+                EmojiKitchenCombo candidate = new EmojiKitchenCombo(left, right, date);
+                if (newest == null || candidate.date.compareTo(newest.date) > 0) {
+                    newest = candidate;
                 }
             }
+        } catch (JSONException ignored) {
+            return null;
         }
-        return count;
+        return newest;
+    }
+
+    private String googleEmojiPathPart(String codepoints) {
+        StringBuilder path = new StringBuilder();
+        for (String token : codepoints.toLowerCase(Locale.ROOT).split("-")) {
+            String hex = token.startsWith("u") ? token.substring(1) : token;
+            if (path.length() > 0) path.append('-');
+            path.append('u').append(hex);
+        }
+        return path.toString();
+    }
+
+    private String kitchenImageUrl(EmojiKitchenCombo combo) {
+        String left = googleEmojiPathPart(combo.leftEmoji);
+        String right = googleEmojiPathPart(combo.rightEmoji);
+        return "https://www.gstatic.com/android/keyboard/emojikitchen/"
+                + combo.date + "/" + left + "/" + left + "_" + right + ".png";
+    }
+
+    private void loadKitchenImageForFusion() {
+        if (generatedFusion == null || generatedFusion.size() != 2) return;
+        EmojiKitchenCombo combo = findKitchenCombo(
+                generatedFusion.get(0).emoji, generatedFusion.get(1).emoji);
+        if (combo == null) {
+            fusionView.showLocalFallback();
+            resultTitle.setText(
+                    "O Emoji Kitchen não tem adesivo para esta dupla. A prévia é ilustrativa.");
+            return;
+        }
+
+        final int requestId = ++fusionRequestId;
+        final String imageUrl = kitchenImageUrl(combo);
+        fusionView.showLoading();
+        resultTitle.setText("Buscando o adesivo desta dupla no Emoji Kitchen…");
+        imageExecutor.execute(() -> {
+            Bitmap downloaded = null;
+            HttpURLConnection connection = null;
+            try {
+                connection = (HttpURLConnection) new URL(imageUrl).openConnection();
+                connection.setConnectTimeout(15000);
+                connection.setReadTimeout(15000);
+                connection.setRequestMethod("GET");
+                connection.setInstanceFollowRedirects(true);
+                connection.setRequestProperty("User-Agent", "EmojiFusionMix/1.1 Android");
+                connection.setRequestProperty("Accept", "image/png,image/*");
+                if (connection.getResponseCode() != HttpURLConnection.HTTP_OK) {
+                    throw new IOException("Não foi possível carregar a imagem.");
+                }
+                try (InputStream stream = connection.getInputStream()) {
+                    downloaded = BitmapFactory.decodeStream(stream);
+                }
+                if (downloaded == null) throw new IOException("Imagem inválida.");
+            } catch (Exception ignored) {
+                downloaded = null;
+            } finally {
+                if (connection != null) connection.disconnect();
+            }
+
+            final Bitmap result = downloaded;
+            mainHandler.post(() -> {
+                if (requestId != fusionRequestId || isFinishing() || isDestroyed()) {
+                    if (result != null && !result.isRecycled()) result.recycle();
+                    return;
+                }
+                if (result != null) {
+                    fusionView.setRemoteImage(result);
+                    resultTitle.setText("✨ Adesivo do Emoji Kitchen carregado.");
+                } else {
+                    fusionView.showLocalFallback();
+                    resultTitle.setText(
+                            "Não foi possível carregar a arte. Confira a internet; a prévia é ilustrativa.");
+                }
+            });
+        });
     }
 
     private View createScreen() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(BACKGROUND);
+
         ScrollView scrollView = new ScrollView(this);
         scrollView.setFillViewport(true);
         scrollView.setBackgroundColor(BACKGROUND);
+        root.addView(scrollView, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(20), dp(28), dp(20), dp(30));
-        scrollView.addView(content);
+        content.setPadding(dp(18), dp(24), dp(18), dp(16));
+        scrollView.addView(content, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
 
-        TextView eyebrow = text("JOGO OFFLINE  •  EMOJI 18.0", 11, ACCENT, true);
-        eyebrow.setLetterSpacing(0.08f);
+        TextView eyebrow = text("✦  EMOJI KITCHEN  •  EMOJI FUSION MIX", 11,
+                ACCENT_SECONDARY, true);
+        eyebrow.setLetterSpacing(0.07f);
         content.addView(eyebrow);
 
-        TextView title = text("Emoji Fusion Mix", 30, TEXT_PRIMARY, true);
+        TextView title = text("Crie sua fusão", 30, TEXT_PRIMARY, true);
         title.setPadding(0, dp(7), 0, 0);
         content.addView(title);
 
-        TextView subtitle = text("Escolha de 2 a 4 emojis e toque em Fazer fusão.", 14, TEXT_MUTED, false);
-        subtitle.setPadding(0, dp(5), 0, dp(20));
+        TextView subtitle = text(
+                "Escolha exatamente dois emojis e descubra a arte disponível para essa dupla.",
+                14, TEXT_MUTED, false);
+        subtitle.setPadding(0, dp(5), 0, dp(22));
         content.addView(subtitle);
 
-        content.addView(sectionTitle("Sua mistura", "ESCOLHA ATÉ 4"));
+        content.addView(sectionTitle("Sua dupla", "2 EMOJIS"));
         selectedSlots = new LinearLayout(this);
-        selectedSlots.setGravity(Gravity.CENTER_VERTICAL);
-        selectedSlots.setPadding(0, dp(12), 0, dp(4));
+        selectedSlots.setOrientation(LinearLayout.HORIZONTAL);
+        selectedSlots.setGravity(Gravity.CENTER);
+        selectedSlots.setPadding(0, dp(14), 0, dp(8));
         content.addView(selectedSlots);
 
-        selectionHint = text("Selecione de 2 a 4 emojis para criar uma fusão.", 12, TEXT_MUTED, false);
-        selectionHint.setPadding(0, dp(4), 0, dp(12));
+        selectionHint = text("Selecione dois emojis no catálogo abaixo.", 12,
+                TEXT_MUTED, false);
+        selectionHint.setGravity(Gravity.CENTER);
+        selectionHint.setPadding(0, dp(3), 0, dp(18));
         content.addView(selectionHint);
 
-        createFusionButton = actionButton("Fazer fusão", ACCENT, BACKGROUND);
-        createFusionButton.setOnClickListener(view -> createFusion());
-        LinearLayout.LayoutParams createParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(52));
-        createParams.bottomMargin = dp(12);
-        content.addView(createFusionButton, createParams);
-
         FrameLayout previewCard = new FrameLayout(this);
-        previewCard.setBackground(rounded(SURFACE, dp(22)));
-        previewCard.setPadding(dp(12), dp(12), dp(12), dp(12));
+        previewCard.setBackground(rounded(SURFACE, dp(24)));
+        previewCard.setPadding(dp(7), dp(7), dp(7), dp(7));
         fusionView = new FusionView(this);
         previewCard.addView(fusionView, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, dp(220)));
+                FrameLayout.LayoutParams.MATCH_PARENT, dp(230)));
         LinearLayout.LayoutParams previewParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        previewParams.bottomMargin = dp(12);
+        previewParams.bottomMargin = dp(8);
         content.addView(previewCard, previewParams);
 
         resultTitle = text("Sua criação aparecerá aqui", 13, TEXT_MUTED, true);
         resultTitle.setGravity(Gravity.CENTER);
-        resultTitle.setPadding(0, dp(10), 0, dp(12));
+        resultTitle.setPadding(dp(6), dp(9), dp(6), dp(15));
         content.addView(resultTitle);
 
         LinearLayout actions = new LinearLayout(this);
         actions.setGravity(Gravity.CENTER_VERTICAL);
-        actions.setOrientation(LinearLayout.HORIZONTAL);
         saveFusionButton = actionButton("Salvar fusão", ACCENT, BACKGROUND);
         saveFusionButton.setOnClickListener(view -> saveFusion());
         actions.addView(saveFusionButton, new LinearLayout.LayoutParams(0, dp(50), 1f));
-
         exportPngButton = actionButton("Exportar PNG", SURFACE, TEXT_PRIMARY);
         LinearLayout.LayoutParams exportParams = new LinearLayout.LayoutParams(0, dp(50), 1f);
         exportParams.leftMargin = dp(10);
@@ -308,15 +432,15 @@ public final class MainActivity extends Activity {
 
         LinearLayout secondaryActions = new LinearLayout(this);
         secondaryActions.setGravity(Gravity.CENTER_VERTICAL);
-        secondaryActions.setPadding(0, dp(6), 0, dp(10));
-        collectionButton = text("Minha coleção · 0", 12, ACCENT, true);
+        secondaryActions.setPadding(0, dp(7), 0, dp(13));
+        collectionButton = text("Minha coleção · 0", 12, ACCENT_SECONDARY, true);
         collectionButton.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
         collectionButton.setOnClickListener(view -> showCollection());
-        secondaryActions.addView(collectionButton, new LinearLayout.LayoutParams(0, dp(38), 1f));
+        secondaryActions.addView(collectionButton, new LinearLayout.LayoutParams(0, dp(40), 1f));
         TextView clearButton = text("Limpar seleção", 12, TEXT_MUTED, false);
         clearButton.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
         clearButton.setOnClickListener(view -> clearSelection());
-        secondaryActions.addView(clearButton, new LinearLayout.LayoutParams(0, dp(38), 1f));
+        secondaryActions.addView(clearButton, new LinearLayout.LayoutParams(0, dp(40), 1f));
         content.addView(secondaryActions);
 
         content.addView(sectionTitle("Escolha seus emojis", "3.963 NO CATÁLOGO"));
@@ -325,11 +449,11 @@ public final class MainActivity extends Activity {
         searchField.setTextSize(14);
         searchField.setTextColor(TEXT_PRIMARY);
         searchField.setHintTextColor(TEXT_MUTED);
-        searchField.setHint("Buscar pelo nome (ex.: heart, cat...)");
-        searchField.setPadding(dp(14), 0, dp(14), 0);
-        searchField.setBackground(rounded(SURFACE, dp(14)));
+        searchField.setHint("Buscar emoji (ex.: heart, cat...)");
+        searchField.setPadding(dp(15), 0, dp(15), 0);
+        searchField.setBackground(rounded(SURFACE, dp(16)));
         LinearLayout.LayoutParams searchParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(48));
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(50));
         searchParams.topMargin = dp(12);
         content.addView(searchField, searchParams);
 
@@ -357,7 +481,7 @@ public final class MainActivity extends Activity {
         gridParams.topMargin = dp(8);
         content.addView(emojiGrid, gridParams);
 
-        loadMoreButton = text("Carregar mais emojis", 13, ACCENT, true);
+        loadMoreButton = text("Carregar mais emojis", 13, ACCENT_SECONDARY, true);
         loadMoreButton.setGravity(Gravity.CENTER);
         loadMoreButton.setPadding(0, dp(14), 0, dp(20));
         loadMoreButton.setOnClickListener(view -> {
@@ -367,22 +491,34 @@ public final class MainActivity extends Activity {
         content.addView(loadMoreButton);
 
         searchField.addTextChangedListener(new TextWatcher() {
-            @Override
-            public void beforeTextChanged(CharSequence value, int start, int count, int after) {
-            }
-
-            @Override
-            public void onTextChanged(CharSequence value, int start, int before, int count) {
+            @Override public void beforeTextChanged(CharSequence value, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence value, int start, int before, int count) {
                 visibleLimit = PAGE_SIZE;
                 refreshEmojiGrid();
             }
-
-            @Override
-            public void afterTextChanged(Editable value) {
-            }
+            @Override public void afterTextChanged(Editable value) {}
         });
 
-        return scrollView;
+        LinearLayout bottomBar = new LinearLayout(this);
+        bottomBar.setOrientation(LinearLayout.VERTICAL);
+        bottomBar.setPadding(dp(18), dp(9), dp(18), dp(13));
+        bottomBar.setBackground(rounded(Color.rgb(20, 26, 48), dp(20)));
+        TextView bottomHint = text("Escolha dois emojis para ativar a fusão", 11,
+                TEXT_MUTED, false);
+        bottomHint.setGravity(Gravity.CENTER);
+        bottomHint.setPadding(0, 0, 0, dp(8));
+        bottomBar.addView(bottomHint);
+
+        createFusionButton = actionButton("✨  Fazer fusão", ACCENT, BACKGROUND);
+        createFusionButton.setTextSize(16);
+        createFusionButton.setBackground(gradient(ACCENT, ACCENT_SECONDARY, dp(18)));
+        createFusionButton.setElevation(dp(3));
+        createFusionButton.setOnClickListener(view -> createFusion());
+        bottomBar.addView(createFusionButton, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(54)));
+        root.addView(bottomBar, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        return root;
     }
 
     private View sectionTitle(String title, String detail) {
@@ -400,42 +536,41 @@ public final class MainActivity extends Activity {
     }
 
     private void refreshSelection() {
-        if (selectedSlots == null) {
-            return;
-        }
+        if (selectedSlots == null) return;
         selectedSlots.removeAllViews();
-        for (int i = 0; i < 4; i++) {
-            LinearLayout.LayoutParams slotParams = new LinearLayout.LayoutParams(dp(64), dp(64));
+        for (int i = 0; i < 2; i++) {
             if (i > 0) {
-                slotParams.leftMargin = dp(8);
+                TextView plus = text("+", 25, ACCENT_SECONDARY, true);
+                plus.setGravity(Gravity.CENTER);
+                selectedSlots.addView(plus, new LinearLayout.LayoutParams(dp(42), dp(72)));
             }
+            LinearLayout.LayoutParams slotParams = new LinearLayout.LayoutParams(dp(78), dp(78));
             if (i < selected.size()) {
                 EmojiItem item = selected.get(i);
-                TextView slot = text(item.emoji + "  ×", 21, TEXT_PRIMARY, false);
+                TextView slot = text(item.emoji, 33, TEXT_PRIMARY, false);
                 slot.setTypeface(emojiTypeface);
                 slot.setGravity(Gravity.CENTER);
-                slot.setContentDescription("Remover " + item.name);
-                slot.setBackground(rounded(SURFACE, dp(18)));
+                slot.setContentDescription("Remover " + item.name + " da seleção");
+                slot.setBackground(rounded(Color.rgb(48, 52, 86), dp(22)));
+                slot.setElevation(dp(2));
                 slot.setOnClickListener(view -> toggleEmoji(item));
                 selectedSlots.addView(slot, slotParams);
             } else {
-                TextView slot = text("＋", 20, TEXT_MUTED, false);
+                TextView slot = text("＋", 27, TEXT_MUTED, false);
                 slot.setGravity(Gravity.CENTER);
-                slot.setBackground(rounded(Color.rgb(27, 21, 42), dp(18)));
+                slot.setBackground(rounded(SURFACE, dp(22)));
                 selectedSlots.addView(slot, slotParams);
             }
         }
-
         int count = selected.size();
-        selectionHint.setText(count < 2
-                ? "Selecione no mínimo 2 emojis para criar."
-                : count == 4 ? "4 emojis selecionados — mistura completa!"
-                : count + " emojis selecionados — você pode escolher até 4.");
+        selectionHint.setText(count == 0
+                ? "Selecione dois emojis no catálogo abaixo."
+                : count == 1
+                ? "Falta escolher mais um emoji para completar a dupla."
+                : "Dupla pronta! Toque em Fazer fusão.");
         updateOutputControls();
         fusionView.invalidate();
-        if (emojiAdapter != null) {
-            emojiAdapter.notifyDataSetChanged();
-        }
+        if (emojiAdapter != null) emojiAdapter.notifyDataSetChanged();
     }
 
     private void refreshCategories() {
@@ -525,60 +660,53 @@ public final class MainActivity extends Activity {
         int existing = selected.indexOf(item);
         if (existing >= 0) {
             selected.remove(existing);
-        } else if (selected.size() < 4) {
+        } else if (selected.size() < 2) {
             selected.add(item);
         } else {
-            Toast.makeText(this, "A fusão aceita no máximo 4 emojis.", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "O Emoji Fusion Mix combina apenas dois emojis por vez.",
+                    Toast.LENGTH_SHORT).show();
             return;
         }
-
+        fusionRequestId++;
         generatedFusion = null;
+        fusionView.clearRemoteImage();
         refreshSelection();
     }
 
     private void updateOutputControls() {
-        boolean canCreateFusion = selected.size() >= 2 && selected.size() <= 4;
-        boolean hasFusion = generatedFusion != null && generatedFusion.equals(selected);
-        if (!hasFusion) {
-            generatedFusion = null;
-        }
-
+        boolean canCreateFusion = selected.size() == 2;
+        boolean hasFusion = generatedFusion != null
+                && generatedFusion.size() == 2 && generatedFusion.equals(selected);
         createFusionButton.setEnabled(canCreateFusion);
-        createFusionButton.setAlpha(canCreateFusion ? 1f : 0.45f);
+        createFusionButton.setAlpha(canCreateFusion ? 1f : 0.68f);
         saveFusionButton.setEnabled(hasFusion);
         exportPngButton.setEnabled(hasFusion);
-        saveFusionButton.setAlpha(hasFusion ? 1f : 0.45f);
-        exportPngButton.setAlpha(hasFusion ? 1f : 0.45f);
+        saveFusionButton.setAlpha(hasFusion ? 1f : 0.42f);
+        exportPngButton.setAlpha(hasFusion ? 1f : 0.42f);
         if (!hasFusion) {
             resultTitle.setText(canCreateFusion
-                    ? "Toque em Fazer fusão para gerar o resultado."
-                    : "Sua criação aparecerá aqui");
-            fusionView.invalidate();
-            return;
+                    ? "Toque em Fazer fusão para buscar o adesivo da dupla."
+                    : "Sua criação aparecerá aqui.");
+            fusionView.clearRemoteImage();
         }
-
-        int knownPairs = mappedPairCount(generatedFusion);
-        resultTitle.setText(knownPairs > 0
-                ? knownPairs + " par(es) do mapa aberto · fusão composta offline."
-                : "Fusão composta localmente em camadas.");
-        fusionView.invalidate();
     }
 
     private void createFusion() {
-        if (selected.size() < 2 || selected.size() > 4) {
-            Toast.makeText(this, "Escolha de 2 a 4 emojis antes de fazer a fusão.",
+        if (selected.size() != 2) {
+            Toast.makeText(this, "Escolha exatamente dois emojis antes de fazer a fusão.",
                     Toast.LENGTH_SHORT).show();
             return;
         }
-
         generatedFusion = new ArrayList<>(selected);
         updateOutputControls();
-        Toast.makeText(this, "Fusão criada offline.", Toast.LENGTH_SHORT).show();
+        loadKitchenImageForFusion();
     }
 
     private void clearSelection() {
+        fusionRequestId++;
         selected.clear();
         generatedFusion = null;
+        fusionView.clearRemoteImage();
         refreshSelection();
     }
 
@@ -589,9 +717,7 @@ public final class MainActivity extends Activity {
     }
 
     private void saveFusion() {
-        if (generatedFusion == null) {
-            return;
-        }
+        if (generatedFusion == null || generatedFusion.size() != 2) return;
 
         try {
             JSONArray saved = readSavedFusions();
@@ -683,6 +809,12 @@ public final class MainActivity extends Activity {
     private void restoreFusion(JSONArray saved, int index) {
         try {
             JSONArray fusion = saved.getJSONArray(index);
+            if (fusion.length() != 2) {
+                Toast.makeText(this,
+                        "Esta fusão antiga não tem exatamente dois emojis e não pode ser aberta.",
+                        Toast.LENGTH_LONG).show();
+                return;
+            }
             selected.clear();
             for (int i = 0; i < fusion.length(); i++) {
                 String emoji = fusion.getString(i);
@@ -695,6 +827,7 @@ public final class MainActivity extends Activity {
             }
             generatedFusion = new ArrayList<>(selected);
             refreshSelection();
+            loadKitchenImageForFusion();
         } catch (JSONException error) {
             Toast.makeText(this, "A fusão salva não pôde ser aberta.", Toast.LENGTH_LONG).show();
         }
@@ -855,6 +988,13 @@ public final class MainActivity extends Activity {
         return drawable;
     }
 
+    private GradientDrawable gradient(int startColor, int endColor, int radius) {
+        GradientDrawable drawable = new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT, new int[]{startColor, endColor});
+        drawable.setCornerRadius(radius);
+        return drawable;
+    }
+
     private int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
@@ -885,7 +1025,7 @@ public final class MainActivity extends Activity {
             cell.setGravity(Gravity.CENTER);
             cell.setContentDescription(item.name);
             cell.setBackground(rounded(selected.contains(item)
-                    ? Color.rgb(83, 61, 118) : Color.rgb(27, 21, 42), dp(13)));
+                    ? Color.rgb(75, 66, 132) : Color.rgb(25, 31, 56), dp(13)));
             cell.setOnClickListener(view -> toggleEmoji(item));
             return cell;
         }
@@ -897,29 +1037,39 @@ public final class MainActivity extends Activity {
         private final Paint outlinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint emojiPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint sparklePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint mapLabelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint imagePaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         private final RectF bounds = new RectF();
+        private Bitmap remoteBitmap;
+        private boolean loading;
         private final int[][] palettes = {
-                {Color.rgb(255, 154, 158), Color.rgb(123, 92, 250)},
-                {Color.rgb(255, 191, 105), Color.rgb(234, 84, 121)},
-                {Color.rgb(95, 220, 191), Color.rgb(89, 107, 235)},
-                {Color.rgb(247, 211, 96), Color.rgb(244, 117, 80)},
-                {Color.rgb(189, 147, 249), Color.rgb(81, 80, 182)}
+                {Color.rgb(65, 86, 160), Color.rgb(142, 82, 183)},
+                {Color.rgb(36, 142, 155), Color.rgb(82, 91, 184)},
+                {Color.rgb(156, 83, 143), Color.rgb(74, 93, 174)},
+                {Color.rgb(77, 105, 171), Color.rgb(55, 154, 162)}
         };
 
         FusionView(Context context) {
             super(context);
-            bubblePaint.setColor(0x66FFFFFF);
+            bubblePaint.setColor(0x44FFFFFF);
             outlinePaint.setStyle(Paint.Style.STROKE);
             outlinePaint.setStrokeWidth(dp(2));
-            outlinePaint.setColor(0xBFFFFFFF);
+            outlinePaint.setColor(0xAFFFFFFF);
             emojiPaint.setTextAlign(Paint.Align.CENTER);
             emojiPaint.setTypeface(emojiTypeface);
             sparklePaint.setColor(0x99FFFFFF);
-            mapLabelPaint.setColor(0xEEFFFFFF);
-            mapLabelPaint.setTypeface(Typeface.DEFAULT_BOLD);
-            mapLabelPaint.setTextSize(dp(10));
-            mapLabelPaint.setTextAlign(Paint.Align.CENTER);
+        }
+
+        void showLoading() { loading = true; clearBitmap(); invalidate(); }
+        void setRemoteImage(Bitmap bitmap) { loading = false; clearBitmap(); remoteBitmap = bitmap; invalidate(); }
+        void showLocalFallback() { loading = false; clearBitmap(); invalidate(); }
+        void clearRemoteImage() { loading = false; clearBitmap(); invalidate(); }
+        void releaseRemoteImage() { loading = false; clearBitmap(); }
+
+        private void clearBitmap() {
+            if (remoteBitmap != null) {
+                if (!remoteBitmap.isRecycled()) remoteBitmap.recycle();
+                remoteBitmap = null;
+            }
         }
 
         @Override
@@ -929,56 +1079,67 @@ public final class MainActivity extends Activity {
             float height = getHeight();
             List<EmojiItem> items = generatedFusion == null
                     ? Collections.emptyList() : generatedFusion;
-            boolean hasMappedPair = mappedPairCount(items) > 0;
             int hash = 0;
-            for (EmojiItem item : items) {
-                hash = 31 * hash + item.emoji.hashCode();
-            }
+            for (EmojiItem item : items) hash = 31 * hash + item.emoji.hashCode();
             int[] colors = palettes[(hash & 0x7fffffff) % palettes.length];
             backgroundPaint.setShader(new LinearGradient(
                     0, 0, width, height, colors[0], colors[1], Shader.TileMode.CLAMP));
             bounds.set(0, 0, width, height);
-            canvas.drawRoundRect(bounds, dp(17), dp(17), backgroundPaint);
+            canvas.drawRoundRect(bounds, dp(20), dp(20), backgroundPaint);
             backgroundPaint.setShader(null);
+            canvas.drawCircle(width * 0.13f, height * 0.19f, dp(3), sparklePaint);
+            canvas.drawCircle(width * 0.85f, height * 0.78f, dp(5), sparklePaint);
+            canvas.drawCircle(width * 0.79f, height * 0.16f, dp(3), sparklePaint);
 
-            canvas.drawCircle(width * 0.16f, height * 0.2f, dp(4), sparklePaint);
-            canvas.drawCircle(width * 0.83f, height * 0.77f, dp(6), sparklePaint);
-            canvas.drawCircle(width * 0.78f, height * 0.18f, dp(3), sparklePaint);
-            if (hasMappedPair) {
-                canvas.drawText("PAR DO MAPA ABERTO", width / 2f, dp(18), mapLabelPaint);
+            if (loading) {
+                drawMessage(canvas, "Carregando adesivo do Emoji Kitchen…", width, height);
+                return;
             }
-
-            if (items.isEmpty()) {
-                Paint hintPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-                hintPaint.setColor(0xDDFFFFFF);
-                hintPaint.setTextAlign(Paint.Align.CENTER);
-                hintPaint.setTextSize(dp(14));
-                canvas.drawText("Escolha seus ingredientes", width / 2f, height / 2f, hintPaint);
+            if (items.size() != 2) {
+                drawMessage(canvas, "Escolha dois emojis para começar", width, height);
+                return;
+            }
+            if (remoteBitmap != null && !remoteBitmap.isRecycled()) {
+                float side = Math.min(width, height) * 0.78f;
+                bounds.set((width-side)/2f, (height-side)/2f,
+                        (width+side)/2f, (height+side)/2f);
+                canvas.drawBitmap(remoteBitmap, null, bounds, imagePaint);
                 return;
             }
 
-            float[][] positions;
-            if (items.size() == 2) {
-                positions = hasMappedPair
-                        ? new float[][]{{0.41f, 0.51f}, {0.59f, 0.51f}}
-                        : new float[][]{{0.44f, 0.52f}, {0.56f, 0.48f}};
-            } else if (items.size() == 3) {
-                positions = new float[][]{{0.42f, 0.43f}, {0.58f, 0.43f}, {0.5f, 0.58f}};
-            } else {
-                positions = new float[][]{{0.43f, 0.45f}, {0.57f, 0.45f}, {0.43f, 0.57f}, {0.57f, 0.57f}};
-            }
-
-            float radius = items.size() == 4 ? dp(33) : hasMappedPair ? dp(44) : dp(41);
-            emojiPaint.setTextSize(items.size() == 4 ? dp(33) : dp(42));
+            float centerY = height * 0.49f;
+            float leftX = width * 0.43f;
+            float rightX = width * 0.57f;
+            float radius = dp(43);
+            emojiPaint.setTextSize(dp(44));
             Paint.FontMetrics metrics = emojiPaint.getFontMetrics();
-            float textOffset = -(metrics.ascent + metrics.descent) / 2f;
-            for (int i = 0; i < items.size(); i++) {
-                float x = width * positions[i][0];
-                float y = height * positions[i][1];
-                canvas.drawCircle(x, y, radius + dp(5), bubblePaint);
-                canvas.drawCircle(x, y, radius + dp(5), outlinePaint);
-                canvas.drawText(items.get(i).emoji, x, y + textOffset, emojiPaint);
-            }
+            float offset = -(metrics.ascent + metrics.descent) / 2f;
+            canvas.drawCircle(leftX, centerY, radius + dp(5), bubblePaint);
+            canvas.drawCircle(leftX, centerY, radius + dp(5), outlinePaint);
+            canvas.drawCircle(rightX, centerY, radius + dp(5), bubblePaint);
+            canvas.drawCircle(rightX, centerY, radius + dp(5), outlinePaint);
+            canvas.drawText(items.get(0).emoji, leftX, centerY + offset, emojiPaint);
+            canvas.drawText(items.get(1).emoji, rightX, centerY + offset, emojiPaint);
+        }
+
+        private void drawMessage(Canvas canvas, String value, float width, float height) {
+            Paint messagePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            messagePaint.setColor(0xEFFFFFFF);
+            messagePaint.setTextAlign(Paint.Align.CENTER);
+            messagePaint.setTextSize(dp(14));
+            canvas.drawText(value, width/2f, height/2f, messagePaint);
+        }
+    }
+
+    private static final class EmojiKitchenCombo {
+        final String leftEmoji;
+        final String rightEmoji;
+        final String date;
+
+        EmojiKitchenCombo(String leftEmoji, String rightEmoji, String date) {
+            this.leftEmoji = leftEmoji;
+            this.rightEmoji = rightEmoji;
+            this.date = date;
         }
     }
 

@@ -1,54 +1,42 @@
 #!/usr/bin/env python3
-"""Build the bundled pair index from the pinned MIT-licensed Emoji Menu table."""
+"""Refresh the pinned Emoji Kitchen compatibility database."""
 
-import argparse
 import json
-import re
 import urllib.request
 from pathlib import Path
 
-
-SOURCE_REVISION = "8f9c0982e1d6480c20754e3c0192c3532f98f76a"
+SOURCE_REVISION = "b816d37a267dbbfe3bac52ecae01911a15bd09ba"
 SOURCE_URL = (
-    "https://raw.githubusercontent.com/GRA0007/emoji-menu/"
-    f"{SOURCE_REVISION}/emoji/emoji.js"
-)
-PAIR_PATTERN = re.compile(
-    r"\[\s*'([0-9a-fA-F-]+)'\s*,\s*'([0-9a-fA-F-]+)'\s*\]"
+    "https://raw.githubusercontent.com/MattFor/emoji-mixer/"
+    f"{SOURCE_REVISION}/compatibility.json"
 )
 OUTPUT_PATH = (
     Path(__file__).resolve().parents[1]
-    / "app/src/main/assets/emoji-kitchen-pairs.json"
+    / "app/src/main/assets/emoji-kitchen-compatibility.json"
 )
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument(
-        "--source",
-        type=Path,
-        help="Use a local emoji.js copy instead of downloading the pinned source.",
+    request = urllib.request.Request(
+        SOURCE_URL, headers={"User-Agent": "EmojiFusionMix-data-updater"}
     )
-    args = parser.parse_args()
+    with urllib.request.urlopen(request, timeout=30) as response:
+        data = json.loads(response.read().decode("utf-8"))
 
-    if args.source:
-        contents = args.source.read_text(encoding="utf-8")
-    else:
-        with urllib.request.urlopen(SOURCE_URL, timeout=30) as response:
-            contents = response.read().decode("utf-8")
-
-    pairs = sorted(set(
-        (left.lower(), right.lower())
-        for left, right in PAIR_PATTERN.findall(contents)
-    ))
-    if not pairs:
-        raise SystemExit("No emoji pair records found; refusing to replace the asset.")
+    if not isinstance(data.get("$e"), list) or not isinstance(data.get("$d"), list):
+        raise SystemExit("Invalid Emoji Kitchen compatibility database.")
+    count = sum(
+        len(value) for key, value in data.items()
+        if not key.startswith("$") and isinstance(value, list)
+    )
+    if count < 1000:
+        raise SystemExit("Compatibility database unexpectedly small; refusing update.")
 
     OUTPUT_PATH.write_text(
-        json.dumps(pairs, ensure_ascii=False, separators=(",", ":")) + "\n",
+        json.dumps(data, ensure_ascii=False, separators=(",", ":")) + "\n",
         encoding="utf-8",
     )
-    print(f"Wrote {len(pairs)} pair records to {OUTPUT_PATH}")
+    print(f"Updated {count:,} records from {SOURCE_REVISION}.")
 
 
 if __name__ == "__main__":
