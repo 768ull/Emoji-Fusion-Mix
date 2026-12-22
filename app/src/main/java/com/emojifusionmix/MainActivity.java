@@ -68,7 +68,7 @@ public final class MainActivity extends Activity {
     private static final int TEXT_MUTED = Color.rgb(168, 179, 205);
     private static final int ACCENT = Color.rgb(174, 143, 255);
     private static final int ACCENT_SECONDARY = Color.rgb(92, 211, 221);
-    private static final int PAGE_SIZE = 224;
+    private static final int PAGE_SIZE = Integer.MAX_VALUE;
     private static final int EXPORT_REQUEST_CODE = 4012;
     private static final String ALL_GROUPS = "Todos";
     private static final String PREFERENCES_NAME = "emoji_fusion_mix";
@@ -446,8 +446,9 @@ public final class MainActivity extends Activity {
         collectionButton.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
         collectionButton.setOnClickListener(view -> showCollection());
         secondaryActions.addView(collectionButton, new LinearLayout.LayoutParams(0, dp(40), 1f));
-        TextView resetButton = actionButton("↻  Resetar", SURFACE, TEXT_PRIMARY);
-        resetButton.setTextSize(13);
+        TextView resetButton = actionButton("↻  Resetar tudo", SURFACE, TEXT_PRIMARY);
+        resetButton.setTextSize(14);
+        resetButton.setContentDescription("Resetar seleção, busca e categoria");
         resetButton.setOnClickListener(view -> clearSelection());
         LinearLayout.LayoutParams resetParams = new LinearLayout.LayoutParams(0, dp(40), 1f);
         resetParams.leftMargin = dp(8);
@@ -1138,26 +1139,41 @@ public final class MainActivity extends Activity {
         }
 
         private void drawUnavailable(Canvas canvas, float width, float height) {
-            Paint symbol = new Paint(Paint.ANTI_ALIAS_FLAG);
-            symbol.setColor(0xFFF3EFFF);
-            symbol.setTextAlign(Paint.Align.CENTER);
-            symbol.setTypeface(Typeface.DEFAULT_BOLD);
-            symbol.setTextSize(dp(42));
-            canvas.drawText("✧", width / 2f, height * 0.39f, symbol);
+            List<EmojiItem> items = generatedFusion == null
+                    ? Collections.emptyList() : generatedFusion;
+            if (items.size() == 2) {
+                Paint emojiPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
+                emojiPaint.setTypeface(emojiTypeface);
+                emojiPaint.setTextAlign(Paint.Align.CENTER);
+                emojiPaint.setTextSize(dp(82));
+                emojiPaint.setShadowLayer(dp(10), 0, dp(5), 0x66000000);
 
-            Paint title = new Paint(Paint.ANTI_ALIAS_FLAG);
-            title.setColor(0xFFFFFFFF);
-            title.setTextAlign(Paint.Align.CENTER);
-            title.setTypeface(Typeface.DEFAULT_BOLD);
-            title.setTextSize(dp(12));
-            canvas.drawText("ADESIVO NÃO DISPONÍVEL", width / 2f, height * 0.57f, title);
+                canvas.save();
+                canvas.rotate(-13f, width * 0.43f, height * 0.48f);
+                canvas.drawText(items.get(0).emoji, width * 0.43f, height * 0.57f, emojiPaint);
+                canvas.restore();
 
-            Paint detail = new Paint(Paint.ANTI_ALIAS_FLAG);
-            detail.setColor(0xFFE4E8F5);
-            detail.setTextAlign(Paint.Align.CENTER);
-            detail.setTextSize(dp(10));
-            canvas.drawText("Esta dupla não tem arte oficial", width / 2f, height * 0.68f, detail);
-            canvas.drawText("ou a conexão falhou.", width / 2f, height * 0.77f, detail);
+                canvas.save();
+                canvas.rotate(13f, width * 0.59f, height * 0.48f);
+                canvas.drawText(items.get(1).emoji, width * 0.59f, height * 0.57f, emojiPaint);
+                canvas.restore();
+
+                Paint title = new Paint(Paint.ANTI_ALIAS_FLAG);
+                title.setColor(Color.WHITE);
+                title.setTextAlign(Paint.Align.CENTER);
+                title.setTypeface(Typeface.DEFAULT_BOLD);
+                title.setTextSize(dp(12));
+                canvas.drawText("FUSÃO ALTERNATIVA", width / 2f, height * 0.84f, title);
+
+                Paint detail = new Paint(Paint.ANTI_ALIAS_FLAG);
+                detail.setColor(0xFFE4E8F5);
+                detail.setTextAlign(Paint.Align.CENTER);
+                detail.setTextSize(dp(10));
+                canvas.drawText("Esta dupla não possui adesivo oficial", width / 2f,
+                        height * 0.92f, detail);
+                return;
+            }
+            drawMessage(canvas, "Escolha dois emojis para começar", width, height);
         }
 
         private void drawMessage(Canvas canvas, String value, float width, float height) {
