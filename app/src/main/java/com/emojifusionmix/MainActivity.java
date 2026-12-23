@@ -720,7 +720,6 @@ public final class MainActivity extends Activity {
             case "Activities": aliases.append(" atividades esporte jogos "); break;
             case "Objects": aliases.append(" objetos coisas "); break;
             case "Symbols": aliases.append(" simbolos sinais "); break;
-            case "Flags": aliases.append(" bandeiras paises "); break;
             default: break;
         }
         return aliases.toString();
