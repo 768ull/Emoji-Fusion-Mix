@@ -1,55 +1,68 @@
-# Emoji Fusion Mix 1.4
+# Emoji Fusion Mix 1.5
 
-Aplicativo Android nativo para criar combinações com **exatamente dois emojis**. A versão 1.4 amplia o catálogo sem criar combinações artificiais: além dos emojis com registros diretos, inclui emojis equivalentes que compartilham o mesmo conjunto de fusões no Emoji Kitchen.
+Aplicativo Android nativo para criar combinações com **exatamente dois emojis**, agora com um motor de compatibilidade baseado em SQLite e no índice ampliado do Google Emoji Kitchen.
 
-## O que mudou na versão 1.4
+## O que mudou na versão 1.5
 
-- Mantém os **619 emojis com registros diretos** do índice integrado do Emoji Kitchen.
-- Adiciona **129 emojis equivalentes**, verificados na lista de compatibilidade compilada pelo 9to5Google. Esses emojis usam o emoji-base correspondente ao consultar o adesivo oficial.
-- O catálogo passa a ter **748 emojis compatíveis** no total.
-- A seleção continua exibindo o emoji que a pessoa escolheu; somente a consulta da imagem utiliza o equivalente canônico quando necessário.
-- O validador confere que cada equivalente aponta para um emoji com registro direto, que não existem aliases duplicados ou sem alvo e que o catálogo corresponde exatamente à união dos 619 registros diretos com os 129 equivalentes.
-- A categoria Bandeiras continua fora do catálogo: o Emoji Kitchen não oferece suporte para emojis de bandeiras.
+- Substitui o índice fixo antigo por um banco SQLite gerado a partir do `knownSupportedEmoji` e de `data.*.combinations` do metadata público do Emoji Kitchen.
+- Inclui todos os emojis-base declarados como suportados pela revisão de dados fixada no projeto, além dos equivalentes documentados cujo emoji canônico também consta no banco.
+- Mantém no banco apenas a versão marcada como `isLatest` para cada combinação, escolhendo a data mais recente quando a fonte oferece mais de um registro.
+- Consulta os pares nas duas ordens, preservando os codepoints reais `leftEmojiCodepoint` e `rightEmojiCodepoint`.
+- Usa diretamente o `gStaticUrl` da combinação, evitando reconstruir URLs com ordem incorreta.
+- Armazena as combinações em SQLite local: a verificação de compatibilidade funciona sem internet; a imagem ainda precisa ser baixada da CDN do Google quando não estiver no cache do sistema.
+- Expande o catálogo visual para todos os emojis-base da fonte e inclui as palavras-chave originais na pesquisa, além dos aliases em português.
+- Atualiza o banco instalado automaticamente quando a versão do conjunto de dados dentro do APK muda.
 
-## Como funcionam os equivalentes
+## Motor nativo
 
-A lista do 9to5Google explica que emojis colocados entre parênteses compartilham as mesmas combinações do emoji imediatamente anterior. Exemplos: 🚙 e 🚘 usam o conjunto de 🚗 quando esse é o registro direto disponível; 🔦 usa o de 💡; 🏅 é encaminhado para 🏆 quando esse é o registro direto disponível; ⛵ e outros barcos usam o conjunto de ⚓.
+O aplicativo não incorpora o site, o frontend React nem o backend AWS do projeto de referência e não usa WebView. O mecanismo de consulta foi implementado em Java/SQLite para Android:
 
-A lista do 9to5Google é uma compilação independente, não uma lista oficial publicada pelo Google. Para evitar falsos positivos, o aplicativo só ativa um grupo quando pelo menos um integrante desse grupo possui registro direto no banco integrado. Emojis que não aparecem como registro direto nem em um grupo de equivalência documentado continuam fora do catálogo. Por isso, sinais como 🚫 e ⛔ não são adicionados apenas por parecerem relacionados a outros sinais.
+1. O processo de build baixa a revisão fixada do metadata.
+2. O script `tools/build_emoji_kitchen_database.py` extrai a lista de emojis suportados, os metadados de pesquisa e a combinação mais recente de cada par.
+3. O script gera `emoji-kitchen.db` (emojis, combinações e índices SQLite) e atualiza `emojis.json`.
+4. O validador verifica integridade SQLite, URLs, referências cruzadas, aliases e a quantidade mínima esperada de registros.
+5. O APK copia o banco para o armazenamento privado do aplicativo e consulta cada combinação localmente. As imagens são carregadas sob demanda da CDN `gstatic.com`.
+
+Revisão dos dados usada nesta versão: `xsalazar/emoji-kitchen-backend` em commit `b36fc0b871b285c8a2ab503135b7a0933077a65d` (15 de dezembro de 2026). O número efetivo de emojis e pares é impresso pelo gerador e pelo validador durante cada build; o processo falha se o índice trouxer menos de 600 emojis-base ou menos de 100.000 combinações.
 
 ## Recursos mantidos
 
 - Seleção limitada a dois emojis por vez.
-- Busca por símbolo, nome em inglês e aliases comuns em português.
-- Oito categorias com emojis compatíveis.
-- Consulta do índice de compatibilidade e da data do adesivo.
-- Carregamento do adesivo do Emoji Kitchen para duplas compatíveis.
-- Prévia alternativa para duplas sem arte e mensagem distinta para falhas de rede.
+- Busca por símbolo, nome, palavras-chave e aliases comuns em português.
+- Oito categorias sem a categoria Bandeiras.
+- Consulta individual da compatibilidade e da data da imagem.
+- Prévia da ilustração oficial do Emoji Kitchen para duplas compatíveis.
+- Mensagens distintas para dupla sem adesivo e erro de conexão.
 - Coleção local com abertura e remoção individual.
 - Exportação PNG.
-- Fonte Noto Emoji incorporada para renderização do catálogo.
+- Fonte Noto Emoji incorporada.
 - Carregamento progressivo do catálogo em lotes de 120 itens.
 - Android 8.0 (API 26) ou superior.
 
 ## Importante sobre compatibilidade
 
-Os 619 emojis com registros diretos possuem pelo menos uma entrada no índice. Os 129 emojis equivalentes não ganham registros próprios: eles são encaminhados ao emoji canônico documentado que compartilha suas combinações. Mesmo assim, **nem todas as duplas entre os 748 emojis são compatíveis**. O aplicativo verifica cada dupla individualmente e só baixa uma imagem se encontrar um registro válido.
+Ter dois emojis no catálogo não significa que qualquer dupla entre eles seja válida. O motor consulta o registro exato de cada par e só libera a prévia quando existe uma combinação no índice. A lista de equivalências é mantida separada: ela encaminha o emoji escolhido ao registro canônico documentado, sem inventar novas ilustrações nem adicionar pares artificiais.
+
+A consulta de compatibilidade é local e offline. O download da imagem requer conexão quando o adesivo ainda não estiver disponível no cache.
 
 ## Gerar o APK
 
-Abra o projeto no Android Studio com Android SDK 35 e execute **Build > Build APK(s)**, ou:
+O conjunto de dados precisa ser gerado antes da compilação:
 
 ```sh
-./gradlew :app:assembleDebug
+python3 tools/build_emoji_kitchen_database.py
+python3 tools/validate_emoji_catalog.py
+./gradlew --no-daemon :app:assembleDebug
 ```
 
-O APK de depuração fica em `app/build/outputs/apk/debug/app-debug.apk`. O GitHub Actions valida o catálogo e o mapa de equivalências, compila o APK e publica a versão de depuração na Release `v1.4`.
+O APK de depuração fica em `app/build/outputs/apk/debug/app-debug.apk`. O GitHub Actions executa automaticamente os passos de geração, validação e compilação e publica o APK na Release `v1.5`.
 
 ## Dados e licenças
 
-- **Índice de compatibilidade do Emoji Kitchen:** `compatibility.json` do projeto [MattFor/emoji-mixer](https://github.com/MattFor/emoji-mixer), licenciado sob MIT.
-- **Equivalências do Emoji Kitchen:** compilação independente do [9to5Google — lista de emojis compatíveis (27 de dezembro de 2024)](https://9to5google.com/2024/12/27/gboard-android-emoji-kitchen-list/). O artigo informa que os emojis entre parênteses compartilham as combinações do emoji anterior.
+- **Índice e metadados:** [xsalazar/emoji-kitchen-backend](https://github.com/xsalazar/emoji-kitchen-backend). A aplicação consome o índice público de metadados; não incorpora os arquivos de código do site nem o serviço AWS.
+- **Motor de consulta e dados compactados anteriores:** a versão anterior usava estruturas e referências de [MattFor/emoji-mixer](https://github.com/MattFor/emoji-mixer), cujo aviso MIT permanece em `licenses/EMOJI_MIXER_MIT.txt`.
+- **Equivalências:** compilação independente do [9to5Google — lista de emojis compatíveis (27 de dezembro de 2024)](https://9to5google.com/2024/12/27/gboard-android-emoji-kitchen-list/). Emojis entre parênteses compartilham as combinações do emoji anterior.
 - **Fonte Noto Emoji:** [Google Noto Emoji](https://github.com/googlefonts/noto-emoji), SIL Open Font License 1.1.
 - **Catálogo Unicode:** [unicode-emoji-dataset](https://github.com/TanishkBansode/unicode-emoji-dataset), revisão `a33bbf6`, Unicode License V3.
 
-Os avisos de licença estão na pasta `licenses/` e nos assets do aplicativo. Os adesivos são servidos diretamente pelo Google `gstatic.com` quando uma combinação é solicitada.
+Os avisos de licença estão na pasta `licenses/` e em `app/src/main/assets/licenses/`. As ilustrações do Emoji Kitchen são solicitadas diretamente à CDN do Google quando uma combinação é selecionada.
