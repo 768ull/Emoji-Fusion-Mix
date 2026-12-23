@@ -3,6 +3,7 @@ name: Compare reference APK emoji pairs
 on:
   push:
     branches:
+      - main
       - analysis/compare-reference-emoji-pairs
     paths:
       - .github/workflows/compare-reference-emoji-pairs.yml
