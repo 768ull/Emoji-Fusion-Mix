@@ -276,6 +276,11 @@ public final class MainActivity extends Activity {
         return normalized.toString();
     }
 
+    private String canonicalKitchenSequence(String sequence) {
+        String canonical = kitchenEmojiEquivalents.get(sequence);
+        return canonical == null ? sequence : canonical;
+    }
+
     private String emojiCodepointSequence(String emoji) {
         StringBuilder sequence = new StringBuilder();
         emoji.codePoints().filter(cp -> cp != 0xfe0e && cp != 0xfe0f).forEach(cp -> {
