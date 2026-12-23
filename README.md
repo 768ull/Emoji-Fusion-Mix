@@ -1,6 +1,16 @@
-# Emoji Fusion Mix
+# Emoji Fusion Mix 1.2
 
-Aplicativo Android nativo para criar combinações com **exatamente dois emojis**. A interface mantém o botão **Fazer fusão** fixo na parte inferior, mesmo enquanto você navega pelo catálogo. Busca, categorias, coleção local e exportação PNG continuam disponíveis.
+Aplicativo Android nativo para criar combinações com **exatamente dois emojis**. O botão **Fazer fusão** permanece fixo na parte inferior enquanto você navega pelo catálogo. A experiência mantém busca, categorias, coleção local e exportação PNG.
+
+## O que mudou na versão 1.2
+
+- Grade do catálogo com carregamento progressivo em lotes de 120 emojis, preservando o catálogo completo e evitando renderizar quase quatro mil células de uma só vez.
+- Busca por nome em inglês, símbolo do emoji e aliases comuns em português (por exemplo, coração, gato, cachorro, fogo e café).
+- Coleção reorganizada em cartões com prévia dos dois emojis, nomes, opção de abrir e exclusão individual.
+- Detecção de duplicatas sem diferenciar a ordem dos emojis: A + B e B + A passam a ser a mesma combinação salva.
+- Estados separados para dupla sem adesivo oficial e falha ao baixar uma arte existente.
+- Normalização de seletores de apresentação Unicode no caminho da imagem do Emoji Kitchen.
+- Categorias com identificadores visuais e hierarquia mais clara na tela de criação.
 
 ## Como funciona
 
@@ -9,16 +19,18 @@ Aplicativo Android nativo para criar combinações com **exatamente dois emojis*
 3. O app consulta o índice de compatibilidade do Emoji Kitchen e, se a dupla tiver adesivo, carrega o PNG hospedado pelo Google.
 4. Salve a combinação na coleção ou exporte a imagem.
 
-Nem toda dupla de emojis tem arte no Emoji Kitchen. Quando não houver adesivo ou quando a conexão falhar, o app mostra uma prévia local dos dois emojis e informa claramente que ela é ilustrativa — não finge que a montagem é um adesivo oficial. A arte é carregada sob demanda de `gstatic.com`, não incorporada nem redistribuída no APK.
+Nem toda dupla de emojis tem arte no Emoji Kitchen. Quando não houver adesivo, o app mostra uma prévia local identificada como alternativa. Quando a dupla for compatível, mas o download falhar, a interface informa que o adesivo existe e oferece nova tentativa. A arte é carregada sob demanda de `gstatic.com`, não incorporada nem redistribuída no APK.
 
 ## Recursos
 
 - Seleção limitada a dois emojis por vez.
-- Catálogo Unicode Emoji 18.0 com busca e categorias.
+- Catálogo Unicode Emoji 18.0 com pesquisa, categorias e carregamento progressivo.
+- Pesquisa por símbolos e nomes com aliases em português.
 - Consulta do índice de compatibilidade e da data do adesivo.
 - Carregamento do adesivo do Emoji Kitchen para duplas compatíveis.
-- Prévia ilustrativa para duplas sem arte ou sem conexão.
-- Coleção local e exportação PNG.
+- Prévia alternativa para duplas sem arte e mensagem distinta para falhas de rede.
+- Coleção local com abertura e remoção individual.
+- Exportação PNG.
 - Fonte Noto Emoji incorporada para renderização do catálogo.
 - Android 8.0 (API 26) ou superior. Internet é necessária apenas para baixar a arte real; catálogo e seleção continuam acessíveis offline.
 
@@ -30,7 +42,7 @@ Abra o projeto no Android Studio com Android SDK 35 e execute **Build > Build AP
 ./gradlew :app:assembleDebug
 ```
 
-O APK de depuração fica em `app/build/outputs/apk/debug/app-debug.apk`. O GitHub Actions também compila o APK.
+O APK de depuração fica em `app/build/outputs/apk/debug/app-debug.apk`. O GitHub Actions compila o APK e publica a versão de depuração na Release `v1.2`.
 
 ## Dados e licenças
 
@@ -54,5 +66,9 @@ python3 tools/update_emoji_kitchen_pairs.py
 2. Selecione o segundo: o botão fica ativo.
 3. Tente escolher um terceiro: a seleção permanece com dois e mostra um aviso.
 4. Teste uma dupla compatível, por exemplo 😀 + 🔥, com internet ativa.
-5. Teste uma dupla sem arte e repita em modo avião: a prévia local deve ser identificada como ilustrativa.
-6. Salve uma dupla e exporte seu PNG.
+5. Teste uma dupla compatível sem internet: a mensagem deve indicar falha de download, não ausência de adesivo.
+6. Teste uma dupla sem registro: a prévia deve ser identificada como alternativa.
+7. Pesquise por `coração`, `gato` e pelo símbolo `❤️`.
+8. Salve A + B e tente salvar B + A: a coleção não deve duplicar a combinação.
+9. Exclua apenas um item da coleção, reabra outro e exporte um PNG.
+10. Navegue pelo catálogo e use **Mostrar mais emojis** para carregar outros lotes.
