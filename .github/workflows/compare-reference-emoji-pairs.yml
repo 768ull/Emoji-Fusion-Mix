@@ -1,0 +1,52 @@
+name: Compare reference APK emoji pairs
+
+on:
+  push:
+    branches:
+      - main
+      - analysis/compare-reference-emoji-pairs
+    paths:
+      - .github/workflows/compare-reference-emoji-pairs.yml
+      - tools/compare_reference_emoji_pairs.py
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Download previous APK decompilation artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: emoji-fusion-apk-analysis
+          github-token: \${{ github.token }}
+          repository: \${{ github.repository }}
+          run-id: 51190307957
+          path: reference-analysis
+
+      - name: Compare APK pair registries with v1.4
+        run: |
+          ZIP="$(find reference-analysis -type f -name '*.zip' -print -quit)"
+          if [ -z "$ZIP" ]; then
+            echo "Could not locate the decompilation ZIP."
+            find reference-analysis -maxdepth 3 -type f | head -50
+            exit 1
+          fi
+          python3 tools/compare_reference_emoji_pairs.py --analysis-zip "$ZIP" --output-dir analysis
+
+      - name: Upload comparison report
+        uses: actions/upload-artifact@v4
+        with:
+          name: emoji-reference-pair-comparison
+          path: |
+            analysis/reference-emoji-pair-comparison.md
+            analysis/reference-emoji-pairs-missing-from-v1.4.csv
+          if-no-files-found: error
+          retention-days: 30
