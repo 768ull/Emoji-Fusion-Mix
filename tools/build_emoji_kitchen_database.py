@@ -258,7 +258,7 @@ def build_catalog(metadata: dict[str, Any], supported: list[str]) -> tuple[int, 
         alt = str(record.get("alt") or (old[1] if old else to_emoji(raw_codepoint)))
         keywords = record.get("keywords") if isinstance(record.get("keywords"), list) else []
         group = old[2] if old and old[2] in GROUPS else classify(alt, keywords)
-        catalog.append([to_emoji(raw_codepoint), alt, group])
+        catalog.append([to_emoji(raw_codepoint), alt, group, " ".join(str(item) for item in keywords)])
 
     target_by_key = {
         normalize("-".join(f"{ord(ch):x}" for ch in item[0])): item
@@ -270,7 +270,9 @@ def build_catalog(metadata: dict[str, Any], supported: list[str]) -> tuple[int, 
         glyph = old[0] if old else to_emoji(alias)
         name = old[1] if old else f"{target[1]} (equivalente)"
         group = old[2] if old and old[2] in GROUPS else target[2]
-        catalog.append([glyph, name, group])
+        target_record = data.get(canonical) or data.get(next((raw for raw in supported if normalize(raw) == canonical), ""), {})
+        target_keywords = target_record.get("keywords") if isinstance(target_record.get("keywords"), list) else []
+        catalog.append([glyph, name, group, " ".join(str(item) for item in target_keywords)])
 
     catalog.sort(key=lambda item: (GROUPS.index(item[2]) if item[2] in GROUPS else len(GROUPS), item[1].casefold(), item[0]))
     CATALOG_PATH.write_text(
