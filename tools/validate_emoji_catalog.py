@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ensure the app catalog contains exactly the emojis with Emoji Kitchen records."""
+"""Validate direct Emoji Kitchen records and documented equivalent emojis."""
 
 import json
 from collections import Counter
@@ -8,6 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG_PATH = ROOT / "app/src/main/assets/emojis.json"
 COMPATIBILITY_PATH = ROOT / "app/src/main/assets/emoji-kitchen-compatibility.json"
+EQUIVALENTS_PATH = ROOT / "app/src/main/assets/emoji-kitchen-equivalences.json"
 
 
 def normalize(sequence: str) -> str:
@@ -30,42 +31,63 @@ def emoji_key(emoji: str) -> str:
 def main() -> None:
     catalog = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
     compatibility = json.loads(COMPATIBILITY_PATH.read_text(encoding="utf-8"))
+    equivalents_raw = json.loads(EQUIVALENTS_PATH.read_text(encoding="utf-8"))
 
-    supported = {
+    direct = {
         normalize(key)
         for key, records in compatibility.items()
         if not key.startswith("$") and isinstance(records, list) and records
     }
+    equivalents = {
+        normalize(alias): normalize(canonical)
+        for alias, canonical in equivalents_raw.items()
+    }
     catalog_keys = [emoji_key(entry[0]) for entry in catalog]
-
-    if len(catalog_keys) != len(set(catalog_keys)):
-        raise SystemExit("Catalog contains duplicated emoji entries.")
-
     catalog_set = set(catalog_keys)
-    unsupported = catalog_set - supported
-    missing = supported - catalog_set
 
+    if len(catalog_keys) != len(catalog_set):
+        raise SystemExit("Catalog contains duplicated emoji entries.")
+    if len(equivalents) != len(equivalents_raw):
+        raise SystemExit("Equivalent map contains duplicate normalized aliases.")
+    if set(equivalents) & direct:
+        raise SystemExit("An equivalent alias also has its own direct database record.")
+
+    invalid_targets = {
+        alias: canonical
+        for alias, canonical in equivalents.items()
+        if canonical not in direct
+    }
+    if invalid_targets:
+        raise SystemExit(f"Equivalent aliases point to emojis without direct records: {invalid_targets}")
+
+    allowed = direct | set(equivalents)
+    unsupported = catalog_set - allowed
+    missing = allowed - catalog_set
     if unsupported:
         raise SystemExit(
-            "Catalog contains emojis without an Emoji Kitchen fusion record: "
+            "Catalog contains emojis without a direct record or documented equivalent: "
             + ", ".join(sorted(unsupported)[:20])
         )
     if missing:
         raise SystemExit(
-            "Catalog is missing emojis that have Emoji Kitchen fusion records: "
+            "Catalog is missing directly supported or documented equivalent emojis: "
             + ", ".join(sorted(missing)[:20])
         )
 
-    if len(catalog) != 619:
-        raise SystemExit(
-            f"Expected 619 registered fusion emojis for this pinned database, found {len(catalog)}."
-        )
+    if len(direct) != 619:
+        raise SystemExit(f"Expected 619 direct Emoji Kitchen records, found {len(direct)}.")
+    if len(equivalents) != 129:
+        raise SystemExit(f"Expected 129 documented equivalents, found {len(equivalents)}.")
+    if len(catalog) != 748:
+        raise SystemExit(f"Expected 748 compatible catalog items, found {len(catalog)}.")
 
     categories = Counter(entry[2] for entry in catalog)
+    if "Flags" in categories:
+        raise SystemExit("Flags must remain excluded from the Emoji Kitchen catalog.")
+
     print(
-        f"Emoji catalog valid: {len(catalog)} supported emojis, "
-        f"{len(categories)} non-empty categories, "
-        "all entries have Emoji Kitchen fusion records."
+        f"Emoji catalog valid: {len(direct)} direct records + {len(equivalents)} equivalents "
+        f"= {len(catalog)} compatible emojis across {len(categories)} categories."
     )
 
 
