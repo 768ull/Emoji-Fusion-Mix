@@ -105,6 +105,7 @@ def write_database(metadata: dict[str, Any], supported: list[str]) -> tuple[int,
     if temporary.exists():
         temporary.unlink()
     connection = sqlite3.connect(temporary)
+    succeeded = False
     try:
         connection.execute("PRAGMA journal_mode=OFF")
         connection.execute("PRAGMA synchronous=OFF")
@@ -199,7 +200,6 @@ def write_database(metadata: dict[str, Any], supported: list[str]) -> tuple[int,
                     image_url,
                     str(latest.get("alt") or f"{to_emoji(left)} + {to_emoji(right)}"),
                     date,
-                    str(latest.get("gBoardOrder") or 0),
                     int(latest.get("gBoardOrder") or 0),
                 )
                 previous = pair_rows.get(pair)
@@ -225,11 +225,14 @@ def write_database(metadata: dict[str, Any], supported: list[str]) -> tuple[int,
         )
         connection.commit()
         connection.execute("VACUUM")
+        succeeded = True
         return len(emoji_rows), len(pair_rows)
     finally:
         connection.close()
-        if temporary.exists():
+        if succeeded and temporary.exists():
             temporary.replace(DATABASE_PATH)
+        elif temporary.exists():
+            temporary.unlink()
 
 def build_catalog(metadata: dict[str, Any], supported: list[str]) -> tuple[int, int]:
     old_catalog = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
@@ -300,7 +303,10 @@ def main() -> None:
     supported = metadata.get("knownSupportedEmoji")
     if not isinstance(supported, list):
         raise SystemExit("Upstream metadata has no valid 'knownSupportedEmoji' list.")
-    supported = list(dict.fromkeys(str(item) for item in supported))
+    deduplicated = {}
+    for item in supported:
+        deduplicated.setdefault(normalize(str(item)), str(item))
+    supported = list(deduplicated.values())
     if len(supported) < MIN_SUPPORTED:
         raise SystemExit(f"Supported emoji catalog unexpectedly small: {len(supported)}.")
     if not isinstance(metadata.get("data"), dict):
