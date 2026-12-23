@@ -57,6 +57,7 @@ import java.util.Iterator;
 import java.util.Map;
 import java.util.List;
 import java.util.Locale;
+import java.text.Normalizer;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -68,7 +69,7 @@ public final class MainActivity extends Activity {
     private static final int TEXT_MUTED = Color.rgb(168, 179, 205);
     private static final int ACCENT = Color.rgb(174, 143, 255);
     private static final int ACCENT_SECONDARY = Color.rgb(92, 211, 221);
-    private static final int PAGE_SIZE = Integer.MAX_VALUE;
+    private static final int PAGE_SIZE = 120;
     private static final int EXPORT_REQUEST_CODE = 4012;
     private static final String ALL_GROUPS = "Todos";
     private static final String PREFERENCES_NAME = "emoji_fusion_mix";
@@ -289,8 +290,16 @@ public final class MainActivity extends Activity {
         StringBuilder path = new StringBuilder();
         for (String token : codepoints.toLowerCase(Locale.ROOT).split("-")) {
             String hex = token.startsWith("u") ? token.substring(1) : token;
+            int codePoint;
+            try {
+                codePoint = Integer.parseInt(hex, 16);
+            } catch (NumberFormatException ignored) {
+                continue;
+            }
+            // O Emoji Kitchen normaliza FE0E/FE0F fora do caminho do recurso.
+            if (codePoint == 0xfe0e || codePoint == 0xfe0f) continue;
             if (path.length() > 0) path.append('-');
-            path.append('u').append(hex);
+            path.append('u').append(Integer.toHexString(codePoint));
         }
         return path.toString();
     }
@@ -356,10 +365,10 @@ public final class MainActivity extends Activity {
                     resultTitle.setText("✨ Adesivo oficial do Emoji Kitchen carregado.");
                 } else {
                     fusionArtworkReady = false;
-                    fusionView.showUnavailable();
+                    fusionView.showDownloadError();
                     updateOutputControls();
                     resultTitle.setText(
-                            "Não foi possível baixar o adesivo. Confira a internet e toque em Fazer fusão para tentar novamente.");
+                            "Esta dupla é compatível, mas o adesivo não foi baixado. Verifique a internet e toque em Fazer fusão para tentar novamente.");
                 }
             });
         });
@@ -411,6 +420,7 @@ public final class MainActivity extends Activity {
         selectionHint.setPadding(0, dp(3), 0, dp(18));
         content.addView(selectionHint);
 
+        content.addView(sectionTitle("Resultado da fusão", "EMOJI KITCHEN"));
         FrameLayout previewCard = new FrameLayout(this);
         previewCard.setBackground(rounded(SURFACE, dp(24)));
         previewCard.setPadding(dp(7), dp(7), dp(7), dp(7));
@@ -429,10 +439,10 @@ public final class MainActivity extends Activity {
 
         LinearLayout actions = new LinearLayout(this);
         actions.setGravity(Gravity.CENTER_VERTICAL);
-        saveFusionButton = actionButton("Salvar fusão", ACCENT, BACKGROUND);
+        saveFusionButton = actionButton("💾  Salvar fusão", ACCENT, BACKGROUND);
         saveFusionButton.setOnClickListener(view -> saveFusion());
         actions.addView(saveFusionButton, new LinearLayout.LayoutParams(0, dp(50), 1f));
-        exportPngButton = actionButton("Exportar PNG", SURFACE, TEXT_PRIMARY);
+        exportPngButton = actionButton("📤  Exportar PNG", SURFACE, TEXT_PRIMARY);
         LinearLayout.LayoutParams exportParams = new LinearLayout.LayoutParams(0, dp(50), 1f);
         exportParams.leftMargin = dp(10);
         actions.addView(exportPngButton, exportParams);
@@ -442,7 +452,7 @@ public final class MainActivity extends Activity {
         LinearLayout secondaryActions = new LinearLayout(this);
         secondaryActions.setGravity(Gravity.CENTER_VERTICAL);
         secondaryActions.setPadding(0, dp(7), 0, dp(13));
-        collectionButton = text("Minha coleção · 0", 12, ACCENT_SECONDARY, true);
+        collectionButton = text("📚  Minha coleção · 0", 12, ACCENT_SECONDARY, true);
         collectionButton.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
         collectionButton.setOnClickListener(view -> showCollection());
         secondaryActions.addView(collectionButton, new LinearLayout.LayoutParams(0, dp(40), 1f));
@@ -462,7 +472,7 @@ public final class MainActivity extends Activity {
         searchField.setTextSize(14);
         searchField.setTextColor(TEXT_PRIMARY);
         searchField.setHintTextColor(TEXT_MUTED);
-        searchField.setHint("Buscar emoji (ex.: heart, cat...)");
+        searchField.setHint("🔍 Buscar emoji (ex.: coração, gato, ❤️...)");
         searchField.setPadding(dp(15), 0, dp(15), 0);
         searchField.setBackground(rounded(SURFACE, dp(16)));
         LinearLayout.LayoutParams searchParams = new LinearLayout.LayoutParams(
@@ -618,27 +628,104 @@ public final class MainActivity extends Activity {
 
     private String shortGroupName(String group) {
         switch (group) {
-            case "Smileys & Emotion":
-                return "Rostos";
-            case "People & Body":
-                return "Pessoas";
-            case "Animals & Nature":
-                return "Animais";
-            case "Food & Drink":
-                return "Comida";
-            case "Travel & Places":
-                return "Lugares";
-            case "Activities":
-                return "Atividades";
-            case "Objects":
-                return "Objetos";
-            case "Symbols":
-                return "Símbolos";
-            case "Flags":
-                return "Bandeiras";
-            default:
-                return group;
+            case "Smileys & Emotion": return "😊 Rostos";
+            case "People & Body": return "🧑 Pessoas";
+            case "Animals & Nature": return "🐾 Animais";
+            case "Food & Drink": return "🍎 Comida";
+            case "Travel & Places": return "🌍 Lugares";
+            case "Activities": return "⚽ Atividades";
+            case "Objects": return "💡 Objetos";
+            case "Symbols": return "🔣 Símbolos";
+            case "Flags": return "🏳️ Bandeiras";
+            default: return group;
         }
+    }
+
+    private boolean matchesSearch(EmojiItem item, String query) {
+        if (item.emoji.contains(query)) return true;
+        String normalizedQuery = normalizeSearchText(query);
+        String searchable = item.name + " " + item.group + " " + portugueseAliases(item);
+        return normalizeSearchText(searchable).contains(normalizedQuery);
+    }
+
+    private String normalizeSearchText(String value) {
+        return Normalizer.normalize(value, Normalizer.Form.NFD)
+                .replaceAll("\\p{M}+", "")
+                .toLowerCase(Locale.ROOT)
+                .trim();
+    }
+
+    private String portugueseAliases(EmojiItem item) {
+        String name = item.name.toLowerCase(Locale.ROOT);
+        StringBuilder aliases = new StringBuilder();
+
+        if (name.contains("heart")) aliases.append(" coração coracao amor ");
+        if (name.contains("face") || name.contains("head")) aliases.append(" rosto cara cabeca ");
+        if (name.contains("smile") || name.contains("grin")) aliases.append(" sorriso sorrir feliz alegria ");
+        if (name.contains("cry") || name.contains("tear")) aliases.append(" choro chorando lagrima triste ");
+        if (name.contains("cat")) aliases.append(" gato gata felino ");
+        if (name.contains("dog")) aliases.append(" cachorro cao cadela ");
+        if (name.contains("bird")) aliases.append(" passaro ave ");
+        if (name.contains("fish")) aliases.append(" peixe ");
+        if (name.contains("snake")) aliases.append(" cobra serpente ");
+        if (name.contains("turtle")) aliases.append(" tartaruga ");
+        if (name.contains("bear")) aliases.append(" urso ");
+        if (name.contains("flower")) aliases.append(" flor flores ");
+        if (name.contains("tree")) aliases.append(" arvore planta ");
+        if (name.contains("sun")) aliases.append(" sol ensolarado ");
+        if (name.contains("moon")) aliases.append(" lua noite ");
+        if (name.contains("star")) aliases.append(" estrela estrelas ");
+        if (name.contains("rainbow")) aliases.append(" arco iris ");
+        if (name.contains("unicorn")) aliases.append(" unicornio ");
+        if (name.contains("fire")) aliases.append(" fogo chama incendio ");
+        if (name.contains("coffee")) aliases.append(" cafe bebida ");
+        if (name.contains("tea")) aliases.append(" cha bebida ");
+        if (name.contains("pizza")) aliases.append(" pizza comida ");
+        if (name.contains("cake")) aliases.append(" bolo doce sobremesa ");
+        if (name.contains("bread")) aliases.append(" pao comida ");
+        if (name.contains("banana")) aliases.append(" banana fruta ");
+        if (name.contains("apple")) aliases.append(" maca fruta ");
+        if (name.contains("money") || name.contains("dollar")) aliases.append(" dinheiro moeda ");
+        if (name.contains("skull")) aliases.append(" caveira cranio ");
+        if (name.contains("ghost")) aliases.append(" fantasma assombracao ");
+        if (name.contains("robot")) aliases.append(" robo maquina ");
+        if (name.contains("alien")) aliases.append(" alienigena extraterrestre ");
+        if (name.contains("rocket")) aliases.append(" foguete espaco ");
+        if (name.contains("airplane") || name.contains("plane")) aliases.append(" aviao aeronave ");
+        if (name.contains("car")) aliases.append(" carro automovel veiculo ");
+        if (name.contains("bus")) aliases.append(" onibus transporte ");
+        if (name.contains("bicycle") || name.contains("bike")) aliases.append(" bicicleta bike ");
+        if (name.contains("phone")) aliases.append(" celular telefone ");
+        if (name.contains("computer")) aliases.append(" computador pc ");
+        if (name.contains("book")) aliases.append(" livro leitura ");
+        if (name.contains("key")) aliases.append(" chave ");
+        if (name.contains("lock")) aliases.append(" cadeado fechadura ");
+        if (name.contains("pizza")) aliases.append(" pizza ");
+        if (name.contains("eggplant")) aliases.append(" berinjela ");
+        if (name.contains("rain")) aliases.append(" chuva ");
+        if (name.contains("snow")) aliases.append(" neve gelo ");
+        if (name.contains("flag")) aliases.append(" bandeira pais ");
+        if (name.contains("hand")) aliases.append(" mao maos ");
+        if (name.contains("foot")) aliases.append(" pe pes ");
+        if (name.contains("muscle")) aliases.append(" musculo forte ");
+        if (name.contains("king") || name.contains("crown")) aliases.append(" rei rainha coroa ");
+        if (name.contains("ring")) aliases.append(" anel aliança ");
+        if (name.contains("gift")) aliases.append(" presente pacote ");
+        if (name.contains("clock") || name.contains("watch")) aliases.append(" relogio hora ");
+
+        switch (item.group) {
+            case "Smileys & Emotion": aliases.append(" emocoes rostos carinhas "); break;
+            case "People & Body": aliases.append(" pessoas corpo maos "); break;
+            case "Animals & Nature": aliases.append(" animais natureza plantas "); break;
+            case "Food & Drink": aliases.append(" comida bebida alimentos "); break;
+            case "Travel & Places": aliases.append(" viagem lugares transporte "); break;
+            case "Activities": aliases.append(" atividades esporte jogos "); break;
+            case "Objects": aliases.append(" objetos coisas "); break;
+            case "Symbols": aliases.append(" simbolos sinais "); break;
+            case "Flags": aliases.append(" bandeiras paises "); break;
+            default: break;
+        }
+        return aliases.toString();
     }
 
     private void refreshEmojiGrid() {
@@ -653,7 +740,7 @@ public final class MainActivity extends Activity {
             if (!activeGroup.equals(ALL_GROUPS) && !item.group.equals(activeGroup)) {
                 continue;
             }
-            if (!query.isEmpty() && !item.name.toLowerCase(Locale.ROOT).contains(query)) {
+            if (!query.isEmpty() && !matchesSearch(item, query)) {
                 continue;
             }
             if (matches++ < visibleLimit) {
@@ -777,17 +864,12 @@ public final class MainActivity extends Activity {
     private boolean containsFusion(JSONArray saved, JSONArray candidate) throws JSONException {
         for (int i = 0; i < saved.length(); i++) {
             JSONArray existing = saved.getJSONArray(i);
-            if (existing.length() != candidate.length()) {
-                continue;
-            }
-            boolean same = true;
-            for (int j = 0; j < existing.length(); j++) {
-                if (!existing.getString(j).equals(candidate.getString(j))) {
-                    same = false;
-                    break;
-                }
-            }
-            if (same) {
+            if (existing.length() != 2 || candidate.length() != 2) continue;
+            String a = existing.getString(0);
+            String b = existing.getString(1);
+            String x = candidate.getString(0);
+            String y = candidate.getString(1);
+            if ((a.equals(x) && b.equals(y)) || (a.equals(y) && b.equals(x))) {
                 return true;
             }
         }
@@ -811,30 +893,132 @@ public final class MainActivity extends Activity {
             return;
         }
 
-        AlertDialog.Builder dialog = new AlertDialog.Builder(this)
-                .setTitle("Minha coleção")
-                .setNegativeButton("Fechar", null)
-                .setNeutralButton("Esvaziar", (window, which) -> confirmClearCollection());
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setPadding(dp(16), dp(8), dp(16), dp(8));
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(list, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
+
+        TextView summary = text(
+                saved.length() == 0
+                        ? "Suas combinações salvas aparecerão aqui."
+                        : saved.length() + (saved.length() == 1
+                                ? " combinação salva neste aparelho"
+                                : " combinações salvas neste aparelho"),
+                12, TEXT_MUTED, false);
+        summary.setPadding(dp(2), dp(4), dp(2), dp(12));
+        list.addView(summary);
+
+        final AlertDialog[] dialogHolder = new AlertDialog[1];
         if (saved.length() == 0) {
-            dialog.setMessage("As fusões salvas aparecerão aqui.");
+            TextView empty = text("✨\n\nSua coleção ainda está vazia.\nFaça uma fusão e toque em Salvar fusão.",
+                    15, TEXT_MUTED, false);
+            empty.setGravity(Gravity.CENTER);
+            empty.setPadding(dp(12), dp(28), dp(12), dp(28));
+            empty.setBackground(rounded(SURFACE, dp(18)));
+            list.addView(empty, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         } else {
-            CharSequence[] labels = new CharSequence[saved.length()];
-            try {
-                for (int i = 0; i < saved.length(); i++) {
+            for (int i = 0; i < saved.length(); i++) {
+                final int index = i;
+                try {
                     JSONArray fusion = saved.getJSONArray(i);
-                    StringBuilder label = new StringBuilder();
-                    for (int j = 0; j < fusion.length(); j++) {
-                        label.append(fusion.getString(j));
-                    }
-                    labels[i] = label.toString();
+                    if (fusion.length() != 2) continue;
+                    String first = fusion.getString(0);
+                    String second = fusion.getString(1);
+                    EmojiItem firstItem = findEmoji(first);
+                    EmojiItem secondItem = findEmoji(second);
+                    String firstName = firstItem == null ? "Emoji" : firstItem.name;
+                    String secondName = secondItem == null ? "Emoji" : secondItem.name;
+
+                    LinearLayout card = new LinearLayout(this);
+                    card.setOrientation(LinearLayout.HORIZONTAL);
+                    card.setGravity(Gravity.CENTER_VERTICAL);
+                    card.setPadding(dp(10), dp(10), dp(10), dp(10));
+                    card.setBackground(rounded(SURFACE, dp(17)));
+                    LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                    cardParams.bottomMargin = dp(9);
+                    list.addView(card, cardParams);
+
+                    TextView preview = text(first + "  " + second, 25, TEXT_PRIMARY, false);
+                    preview.setTypeface(emojiTypeface);
+                    preview.setGravity(Gravity.CENTER);
+                    card.addView(preview, new LinearLayout.LayoutParams(dp(86), dp(66)));
+
+                    LinearLayout details = new LinearLayout(this);
+                    details.setOrientation(LinearLayout.VERTICAL);
+                    details.setGravity(Gravity.CENTER_VERTICAL);
+                    card.addView(details, new LinearLayout.LayoutParams(0,
+                            LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                    TextView names = text(firstName + " + " + secondName, 12, TEXT_PRIMARY, true);
+                    names.setMaxLines(2);
+                    details.addView(names);
+                    TextView caption = text("Combinação salva", 10, TEXT_MUTED, false);
+                    caption.setPadding(0, dp(4), 0, 0);
+                    details.addView(caption);
+
+                    LinearLayout actions = new LinearLayout(this);
+                    actions.setOrientation(LinearLayout.VERTICAL);
+                    actions.setGravity(Gravity.CENTER);
+                    card.addView(actions, new LinearLayout.LayoutParams(dp(62),
+                            LinearLayout.LayoutParams.WRAP_CONTENT));
+                    TextView openButton = actionButton("Abrir", ACCENT, BACKGROUND);
+                    openButton.setTextSize(11);
+                    actions.addView(openButton, new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT, dp(32)));
+                    TextView deleteButton = actionButton("Excluir", Color.rgb(79, 43, 66), TEXT_PRIMARY);
+                    deleteButton.setTextSize(10);
+                    LinearLayout.LayoutParams deleteParams = new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT, dp(30));
+                    deleteParams.topMargin = dp(5);
+                    actions.addView(deleteButton, deleteParams);
+
+                    openButton.setOnClickListener(view -> {
+                        if (dialogHolder[0] != null) dialogHolder[0].dismiss();
+                        restoreFusion(saved, index);
+                    });
+                    deleteButton.setOnClickListener(view -> {
+                        removeSavedFusion(saved, index);
+                        if (dialogHolder[0] != null) dialogHolder[0].dismiss();
+                        showCollection();
+                    });
+                } catch (JSONException ignored) {
+                    // Ignora somente o item inválido; os demais continuam acessíveis.
                 }
-            } catch (JSONException error) {
-                Toast.makeText(this, "A coleção local não pôde ser lida.", Toast.LENGTH_LONG).show();
+            }
+        }
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+                .setTitle("📚 Minha coleção · " + saved.length())
+                .setView(scroll)
+                .setNegativeButton("Fechar", null);
+        if (saved.length() > 0) {
+            builder.setNeutralButton("Esvaziar", (window, which) -> confirmClearCollection());
+        }
+        dialogHolder[0] = builder.create();
+        dialogHolder[0].show();
+    }
+
+    private void removeSavedFusion(JSONArray saved, int removeIndex) {
+        try {
+            JSONArray updated = new JSONArray();
+            for (int i = 0; i < saved.length(); i++) {
+                if (i != removeIndex) updated.put(saved.get(i));
+            }
+            boolean stored = getSharedPreferences(PREFERENCES_NAME, MODE_PRIVATE)
+                    .edit().putString(SAVED_FUSIONS_KEY, updated.toString()).commit();
+            if (!stored) {
+                Toast.makeText(this, "Não foi possível excluir essa combinação.", Toast.LENGTH_LONG).show();
                 return;
             }
-            dialog.setItems(labels, (window, index) -> restoreFusion(saved, index));
+            refreshCollectionButton();
+            Toast.makeText(this, "Combinação removida da coleção.", Toast.LENGTH_SHORT).show();
+        } catch (JSONException error) {
+            Toast.makeText(this, "A coleção local não pôde ser atualizada.", Toast.LENGTH_LONG).show();
         }
-        dialog.show();
     }
 
     private void restoreFusion(JSONArray saved, int index) {
@@ -1071,6 +1255,7 @@ public final class MainActivity extends Activity {
         private Bitmap remoteBitmap;
         private boolean loading;
         private boolean unavailable;
+        private boolean downloadFailed;
         private final int[][] palettes = {
                 {Color.rgb(65, 86, 160), Color.rgb(142, 82, 183)},
                 {Color.rgb(36, 142, 155), Color.rgb(82, 91, 184)},
@@ -1083,11 +1268,30 @@ public final class MainActivity extends Activity {
             sparklePaint.setColor(0x99FFFFFF);
         }
 
-        void showLoading() { loading = true; unavailable = false; clearBitmap(); invalidate(); }
-        void setRemoteImage(Bitmap bitmap) { loading = false; unavailable = false; clearBitmap(); remoteBitmap = bitmap; invalidate(); }
-        void showUnavailable() { loading = false; unavailable = true; clearBitmap(); invalidate(); }
-        void clearRemoteImage() { loading = false; unavailable = false; clearBitmap(); invalidate(); }
-        void releaseRemoteImage() { loading = false; unavailable = false; clearBitmap(); }
+        void showLoading() {
+            loading = true; unavailable = false; downloadFailed = false;
+            clearBitmap(); invalidate();
+        }
+        void setRemoteImage(Bitmap bitmap) {
+            loading = false; unavailable = false; downloadFailed = false;
+            clearBitmap(); remoteBitmap = bitmap; invalidate();
+        }
+        void showUnavailable() {
+            loading = false; unavailable = true; downloadFailed = false;
+            clearBitmap(); invalidate();
+        }
+        void showDownloadError() {
+            loading = false; unavailable = false; downloadFailed = true;
+            clearBitmap(); invalidate();
+        }
+        void clearRemoteImage() {
+            loading = false; unavailable = false; downloadFailed = false;
+            clearBitmap(); invalidate();
+        }
+        void releaseRemoteImage() {
+            loading = false; unavailable = false; downloadFailed = false;
+            clearBitmap();
+        }
 
         private void clearBitmap() {
             if (remoteBitmap != null) {
@@ -1131,7 +1335,7 @@ public final class MainActivity extends Activity {
                 return;
             }
 
-            if (unavailable) {
+            if (unavailable || downloadFailed) {
                 drawUnavailable(canvas, width, height);
             } else {
                 drawMessage(canvas, "Preparando adesivo do Emoji Kitchen…", width, height);
@@ -1163,14 +1367,17 @@ public final class MainActivity extends Activity {
                 title.setTextAlign(Paint.Align.CENTER);
                 title.setTypeface(Typeface.DEFAULT_BOLD);
                 title.setTextSize(dp(12));
-                canvas.drawText("FUSÃO ALTERNATIVA", width / 2f, height * 0.84f, title);
+                canvas.drawText(downloadFailed ? "PRÉVIA OFFLINE" : "FUSÃO ALTERNATIVA",
+                        width / 2f, height * 0.84f, title);
 
                 Paint detail = new Paint(Paint.ANTI_ALIAS_FLAG);
                 detail.setColor(0xFFE4E8F5);
                 detail.setTextAlign(Paint.Align.CENTER);
                 detail.setTextSize(dp(10));
-                canvas.drawText("Esta dupla não possui adesivo oficial", width / 2f,
-                        height * 0.92f, detail);
+                canvas.drawText(downloadFailed
+                                ? "A dupla existe; o download falhou"
+                                : "Esta dupla não possui adesivo oficial",
+                        width / 2f, height * 0.92f, detail);
                 return;
             }
             drawMessage(canvas, "Escolha dois emojis para começar", width, height);
