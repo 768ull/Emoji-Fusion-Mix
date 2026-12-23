@@ -66,3 +66,32 @@ O APK de depuração fica em `app/build/outputs/apk/debug/app-debug.apk`. O GitH
 - **Catálogo Unicode:** [unicode-emoji-dataset](https://github.com/TanishkBansode/unicode-emoji-dataset), revisão `a33bbf6`, Unicode License V3.
 
 Os avisos de licença estão na pasta `licenses/` e em `app/src/main/assets/licenses/`. As ilustrações do Emoji Kitchen são solicitadas diretamente à CDN do Google quando uma combinação é selecionada.
+
+## Auditoria exaustiva de todas as combinações
+
+O repositório também possui uma auditoria separada do APK, para verificar **todas as duplas possíveis** usando o índice do Emoji Kitchen e incluindo emojis que ainda não aparecem como bases suportadas.
+
+- Universo de teste: registros `fully-qualified` do arquivo oficial `emoji-test.txt` do Unicode Emoji 18.0.0.
+- Cobertura adicional: qualquer sequência que apareça nos metadados do Emoji Kitchen, mas não esteja no conjunto Unicode, também é acrescentada ao universo.
+- Todas as duplas são testadas, incluindo emoji combinado com ele mesmo. A ordem é tratada como indiferente (A+B e B+A representam o mesmo par), igual à pesquisa do aplicativo.
+- A auditoria utiliza o snapshot completo de `metadata.json` do repositório `xsalazar/emoji-kitchen-backend`, revisão `b36fc0b871b285c8a2ab503135b7a0933077a65d`.
+- O processo não envia milhões de requisições individuais para a CDN: baixa o índice uma vez e executa localmente a consulta de cada par. Isso é a forma correta de verificar o catálogo pré-computado sem sobrecarregar o servidor.
+
+### Arquivos produzidos
+
+A execução publica o conjunto integral na branch `analysis/emoji-exhaustive-results`, dentro de `audit-results/current/`:
+
+- `report.md`: resumo e contagens da execução.
+- `compatible-pairs.csv.gz`: todos os pares que têm uma ilustração registrada, com emojis, codepoints, data e URL.
+- `incompatible-pairs-*.csv.gz`: todos os pares sem resultado. Cada linha guarda os índices dos dois emojis e um código de motivo.
+- `emoji-universe.csv`: tabela que converte os índices em emojis, nomes, codepoints e situação de registro.
+- `supported-emojis.csv`: bases presentes em `knownSupportedEmoji`.
+- `unregistered-emojis.csv`: emojis examinados que não constam como bases suportadas.
+- `incomplete-metadata-pairs.csv`: registros incompletos; ficam separados, sem serem classificados incorretamente como incompatíveis.
+- `manifest.json`: versões, fontes, totais, arquivos e regras da auditoria.
+
+Códigos dos pares incompatíveis: `1` = os dois emojis são bases registradas, mas não há combinação; `2` = o primeiro não é uma base registrada; `3` = o segundo não é uma base registrada; `4` = nenhum dos dois é uma base registrada. O índice dos emojis deve ser consultado em `emoji-universe.csv`.
+
+O workflow `.github/workflows/exhaustive-emoji-audit.yml` é executado após mudanças no auditor ou pode ser iniciado manualmente na aba Actions. O limite de execução é de seis horas para permitir uma varredura extensa. O resultado só é publicado se a leitura e a validação das fontes terminarem corretamente.
+
+**Importante:** “incompatível” significa que o par não existe no snapshot de metadados consultado. Não significa que o Unicode proíba a fusão, nem garante que o Google não venha a adicionar esse par em uma atualização futura. Esta auditoria não altera automaticamente o catálogo do APK; ela registra os resultados completos para uma revisão posterior.
