@@ -139,12 +139,13 @@ def write_database(metadata: dict[str, Any], supported: list[str]) -> tuple[int,
         source_data = metadata.get("data")
         if not isinstance(source_data, dict):
             raise SystemExit("Upstream metadata has no valid 'data' object.")
+        source_by_normalized = {normalize(key): value for key, value in source_data.items()}
 
         normalized_supported = {normalize(value) for value in supported}
         emoji_rows = []
         for raw_codepoint in supported:
             key = normalize(raw_codepoint)
-            record = source_data.get(raw_codepoint) or source_data.get(key)
+            record = source_data.get(raw_codepoint) or source_data.get(key) or source_by_normalized.get(key)
             if not isinstance(record, dict):
                 raise SystemExit(f"Missing metadata record for supported emoji {raw_codepoint}.")
             alt = str(record.get("alt") or to_emoji(raw_codepoint))
@@ -162,10 +163,10 @@ def write_database(metadata: dict[str, Any], supported: list[str]) -> tuple[int,
             "INSERT OR REPLACE INTO emojis VALUES (?, ?, ?, ?, ?)", emoji_rows
         )
 
-        pair_rows: dict[tuple[str, str], tuple[str, str, str, str, int]] = {}
+        pair_rows: dict[tuple[str, str], tuple[str, str, str, int]] = {}
         for raw_anchor in supported:
             anchor = normalize(raw_anchor)
-            record = source_data.get(raw_anchor) or source_data.get(anchor)
+            record = source_data.get(raw_anchor) or source_data.get(anchor) or source_by_normalized.get(anchor)
             if not isinstance(record, dict):
                 continue
             combinations = record.get("combinations") or {}
@@ -209,7 +210,7 @@ def write_database(metadata: dict[str, Any], supported: list[str]) -> tuple[int,
         connection.executemany(
             "INSERT OR REPLACE INTO combinations VALUES (?, ?, ?, ?, ?, ?)",
             [
-                (left, right, values[0], values[1], values[2], values[4])
+                (left, right, values[0], values[1], values[2], values[3])
                 for (left, right), values in pair_rows.items()
             ],
         )
@@ -243,6 +244,7 @@ def build_catalog(metadata: dict[str, Any], supported: list[str]) -> tuple[int, 
 
     equivalents_raw = json.loads(EQUIVALENTS_PATH.read_text(encoding="utf-8"))
     data = metadata["data"]
+    data_by_normalized = {normalize(key): value for key, value in data.items()}
     supported_keys = {normalize(item) for item in supported}
     aliases: dict[str, str] = {}
     for alias_raw, canonical_raw in equivalents_raw.items():
@@ -254,7 +256,7 @@ def build_catalog(metadata: dict[str, Any], supported: list[str]) -> tuple[int, 
     for raw_codepoint in supported:
         key = normalize(raw_codepoint)
         old = old_by_key.get(key)
-        record = data.get(raw_codepoint) or data.get(key) or {}
+        record = data.get(raw_codepoint) or data.get(key) or data_by_normalized.get(key) or {}
         alt = str(record.get("alt") or (old[1] if old else to_emoji(raw_codepoint)))
         keywords = record.get("keywords") if isinstance(record.get("keywords"), list) else []
         group = old[2] if old and old[2] in GROUPS else classify(alt, keywords)
@@ -270,7 +272,7 @@ def build_catalog(metadata: dict[str, Any], supported: list[str]) -> tuple[int, 
         glyph = old[0] if old else to_emoji(alias)
         name = old[1] if old else f"{target[1]} (equivalente)"
         group = old[2] if old and old[2] in GROUPS else target[2]
-        target_record = data.get(canonical) or data.get(next((raw for raw in supported if normalize(raw) == canonical), ""), {})
+        target_record = data_by_normalized.get(canonical, {})
         target_keywords = target_record.get("keywords") if isinstance(target_record.get("keywords"), list) else []
         catalog.append([glyph, name, group, " ".join(str(item) for item in target_keywords)])
 
