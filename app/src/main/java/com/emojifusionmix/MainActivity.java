@@ -94,6 +94,7 @@ public final class MainActivity extends Activity {
     private JSONArray kitchenEmojiTable;
     private JSONArray kitchenDateTable;
     private final Map<String, String> kitchenEmojiKeys = new HashMap<>();
+    private final Map<String, String> kitchenEmojiEquivalents = new HashMap<>();
     private final ExecutorService imageExecutor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private int fusionRequestId = 0;
@@ -211,6 +212,21 @@ public final class MainActivity extends Activity {
             String key = keys.next();
             if (!key.startsWith("$")) kitchenEmojiKeys.put(normalizeHexSequence(key), key);
         }
+
+        StringBuilder equivalentsJson = new StringBuilder();
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                getAssets().open("emoji-kitchen-equivalences.json"), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) equivalentsJson.append(line);
+        }
+        JSONObject equivalents = new JSONObject(equivalentsJson.toString());
+        Iterator<String> equivalentKeys = equivalents.keys();
+        while (equivalentKeys.hasNext()) {
+            String alias = equivalentKeys.next();
+            kitchenEmojiEquivalents.put(
+                    normalizeHexSequence(alias),
+                    normalizeHexSequence(equivalents.getString(alias)));
+        }
     }
 
     private String normalizeHexSequence(String sequence) {
@@ -243,10 +259,15 @@ public final class MainActivity extends Activity {
         return String.valueOf(value).toLowerCase(Locale.ROOT);
     }
 
+    private String canonicalKitchenSequence(String sequence) {
+        String canonical = kitchenEmojiEquivalents.get(sequence);
+        return canonical == null ? sequence : canonical;
+    }
+
     private EmojiKitchenCombo findKitchenCombo(String firstEmoji, String secondEmoji) {
         if (kitchenCompatibility == null) return null;
-        String first = emojiCodepointSequence(firstEmoji);
-        String second = emojiCodepointSequence(secondEmoji);
+        String first = canonicalKitchenSequence(emojiCodepointSequence(firstEmoji));
+        String second = canonicalKitchenSequence(emojiCodepointSequence(secondEmoji));
         String firstAnchor = kitchenEmojiKeys.get(first);
         String secondAnchor = kitchenEmojiKeys.get(second);
         if (firstAnchor == null || secondAnchor == null) return null;
@@ -336,7 +357,7 @@ public final class MainActivity extends Activity {
                 connection.setReadTimeout(15000);
                 connection.setRequestMethod("GET");
                 connection.setInstanceFollowRedirects(true);
-                connection.setRequestProperty("User-Agent", "EmojiFusionMix/1.2 Android");
+                connection.setRequestProperty("User-Agent", "EmojiFusionMix/1.4 Android");
                 connection.setRequestProperty("Accept", "image/png,image/*");
                 if (connection.getResponseCode() != HttpURLConnection.HTTP_OK) {
                     throw new IOException("Não foi possível carregar a imagem.");
@@ -465,7 +486,7 @@ public final class MainActivity extends Activity {
         content.addView(secondaryActions);
 
         content.addView(sectionTitle("Escolha seus emojis",
-                formatCount(catalog.size()) + " EMOJIS COM FUSÕES REGISTRADAS"));
+                formatCount(catalog.size()) + " EMOJIS COMPATÍVEIS COM O EMOJI KITCHEN"));
         searchField = new EditText(this);
         searchField.setSingleLine(true);
         searchField.setTextSize(14);
