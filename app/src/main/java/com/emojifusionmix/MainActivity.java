@@ -84,8 +84,7 @@ public final class MainActivity extends Activity {
             "Travel & Places",
             "Activities",
             "Objects",
-            "Symbols",
-            "Flags"
+            "Symbols"
     };
 
     private final List<EmojiItem> catalog = new ArrayList<>();
@@ -466,7 +465,7 @@ public final class MainActivity extends Activity {
         content.addView(secondaryActions);
 
         content.addView(sectionTitle("Escolha seus emojis",
-                formatCount(catalog.size()) + " EMOJIS NO CATÁLOGO"));
+                formatCount(catalog.size()) + " EMOJIS COM FUSÕES REGISTRADAS"));
         searchField = new EditText(this);
         searchField.setSingleLine(true);
         searchField.setTextSize(14);
