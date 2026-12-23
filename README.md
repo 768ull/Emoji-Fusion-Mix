@@ -13,7 +13,7 @@ Aplicativo Android nativo para criar combinações com **exatamente dois emojis*
 
 ## Como funcionam os equivalentes
 
-A lista do 9to5Google explica que emojis colocados entre parênteses compartilham as mesmas combinações do emoji imediatamente anterior. Exemplos: 🚙 e 🚘 usam o conjunto de 🚗 quando esse é o registro direto disponível; 🔦 usa o de 💡; 🏆 usa o de 🥇; ⛵ e outros barcos usam o conjunto de ⚓.
+A lista do 9to5Google explica que emojis colocados entre parênteses compartilham as mesmas combinações do emoji imediatamente anterior. Exemplos: 🚙 e 🚘 usam o conjunto de 🚗 quando esse é o registro direto disponível; 🔦 usa o de 💡; 🏅 é encaminhado para 🏆 quando esse é o registro direto disponível; ⛵ e outros barcos usam o conjunto de ⚓.
 
 A lista do 9to5Google é uma compilação independente, não uma lista oficial publicada pelo Google. Para evitar falsos positivos, o aplicativo só ativa um grupo quando pelo menos um integrante desse grupo possui registro direto no banco integrado. Emojis que não aparecem como registro direto nem em um grupo de equivalência documentado continuam fora do catálogo. Por isso, sinais como 🚫 e ⛔ não são adicionados apenas por parecerem relacionados a outros sinais.
 
