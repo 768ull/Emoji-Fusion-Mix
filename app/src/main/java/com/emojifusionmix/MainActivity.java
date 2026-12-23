@@ -711,8 +711,28 @@ public final class MainActivity extends Activity {
         if (name.contains("alien")) aliases.append(" alienigena extraterrestre ");
         if (name.contains("rocket")) aliases.append(" foguete espaco ");
         if (name.contains("airplane") || name.contains("plane")) aliases.append(" aviao aeronave ");
-        if (name.contains("car")) aliases.append(" carro automovel veiculo ");
-        if (name.contains("bus")) aliases.append(" onibus transporte ");
+        if (name.contains("car") || name.contains("automobile") || name.contains("vehicle"))
+            aliases.append(" carro automovel veículo veiculo automóvel veículo utilitário suv ");
+        if (name.contains("truck") || name.contains("lorry"))
+            aliases.append(" caminhão caminhao carreta caminhonete ");
+        if (name.contains("bus")) aliases.append(" onibus ônibus transporte coletivo ");
+        if (name.contains("train") || name.contains("railway") || name.contains("rail"))
+            aliases.append(" trem trem-bala trem bala ferrovia trilho monotrilho bonde metrô metro ");
+        if (name.contains("ship") || name.contains("boat") || name.contains("sailboat")
+                || name.contains("ferry"))
+            aliases.append(" navio barco embarcação embarcacao balsa veleiro lancha ");
+        if (name.contains("taxi")) aliases.append(" taxi táxi ");
+        if (name.contains("traffic light")) aliases.append(" semaforo semáforo sinal de transito sinal de trânsito ");
+        if (name.contains("stop sign") || name.contains("construction") || name.contains("sign"))
+            aliases.append(" placa placas sinal sinais transito trânsito aviso ");
+        if (name.contains("trophy")) aliases.append(" trofeu troféu premio prêmio conquista ");
+        if (name.contains("medal")) aliases.append(" medalha medalhas premio prêmio pódio podio ");
+        if (name.contains("light bulb") || name.contains("flashlight"))
+            aliases.append(" lampada lâmpada lanterna luz iluminacao iluminação ");
+        if (name.contains("mushroom")) aliases.append(" cogumelo cogumelos fungo fungos ");
+        if (name.contains("desert")) aliases.append(" deserto areia ");
+        if (name.contains("tree")) aliases.append(" arvore árvore arvoredo natureza ");
+        if (name.contains("flower")) aliases.append(" flor flores natureza ");
         if (name.contains("bicycle") || name.contains("bike")) aliases.append(" bicicleta bike ");
         if (name.contains("phone")) aliases.append(" celular telefone ");
         if (name.contains("computer")) aliases.append(" computador pc ");
