@@ -39,7 +39,7 @@ def main() -> None:
     catalog_keys = [emoji_key(item[0]) for item in catalog]
     if len(catalog_keys) != len(set(catalog_keys)):
         raise SystemExit("Catalog contains duplicate normalized emoji entries.")
-    if any(len(item) < 3 or item[2] not in GROUPS for item in catalog):
+    if any(len(item) < 4 or item[2] not in GROUPS for item in catalog):
         raise SystemExit("Catalog contains an invalid category.")
 
     connection = sqlite3.connect(f"file:{DATABASE}?mode=ro", uri=True)
