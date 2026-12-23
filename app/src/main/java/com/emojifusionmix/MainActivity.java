@@ -196,7 +196,8 @@ public final class MainActivity extends Activity {
         JSONArray entries = new JSONArray(json.toString());
         for (int i = 0; i < entries.length(); i++) {
             JSONArray entry = entries.getJSONArray(i);
-            catalog.add(new EmojiItem(entry.getString(0), entry.getString(1), entry.getString(2)));
+            catalog.add(new EmojiItem(entry.getString(0), entry.getString(1), entry.getString(2),
+                    entry.optString(3, "")));
         }
     }
 
@@ -645,7 +646,8 @@ public final class MainActivity extends Activity {
     private boolean matchesSearch(EmojiItem item, String query) {
         if (item.emoji.contains(query)) return true;
         String normalizedQuery = normalizeSearchText(query);
-        String searchable = item.name + " " + item.group + " " + portugueseAliases(item);
+        String searchable = item.name + " " + item.group + " " + item.keywords
+                + " " + portugueseAliases(item);
         return normalizeSearchText(searchable).contains(normalizedQuery);
     }
 
@@ -1430,11 +1432,13 @@ public final class MainActivity extends Activity {
         final String emoji;
         final String name;
         final String group;
+        final String keywords;
 
-        EmojiItem(String emoji, String name, String group) {
+        EmojiItem(String emoji, String name, String group, String keywords) {
             this.emoji = emoji;
             this.name = name;
             this.group = group;
+            this.keywords = keywords;
         }
 
         @Override
