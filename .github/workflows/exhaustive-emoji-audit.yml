@@ -7,6 +7,10 @@ on:
     paths:
       - tools/exhaustive_emoji_pair_audit.py
       - .github/workflows/exhaustive-emoji-audit.yml
+  pull_request:
+    paths:
+      - tools/exhaustive_emoji_pair_audit.py
+      - .github/workflows/exhaustive-emoji-audit.yml
   workflow_dispatch:
 
 permissions:
@@ -17,50 +21,60 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  audit:
-    name: Test every Unicode 18.0 emoji pair
+  validate:
+    name: Validate audit script syntax
     runs-on: ubuntu-latest
-    timeout-minutes: 360
-
     steps:
-      - name: Check out application and audit source
+      - name: Check out source
         uses: actions/checkout@v4
-
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: false
+      - name: Compile-check audit script
+        run: python -m py_compile tools/exhaustive_emoji_pair_audit.py
 
+  audit:
+    if: ${{github.event_name != 'pull_request' }}
+    needs: validate
+    name: Test every Unicode 18.0 emoji pair
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Check out application and audit source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: false
       - name: Download source data and test all possible pairs
         env:
-          OUTPUT_DIR: ${{runner.temp}}/emoji-kitchen-exhaustive-audit
+          OUTPUT_DIR: ${{runner.temp }}/emoji-kitchen-exhaustive-audit
         run: |
           python tools/exhaustive_emoji_pair_audit.py --output-dir "$OUTPUT_DIR"
           cat "$OUTPUT_DIR/report.md" >> "$GITHUB_STEP_SUMMARY"
-
       - name: Upload complete audit files
         uses: actions/upload-artifact@v4
         with:
-          name: exhaustive-emoji-kitchen-audit-${{github.run_id}}
-          path: ${{runner.temp}}/emoji-kitchen-exhaustive-audit/
+          name: exhaustive-emoji-kitchen-audit-${{github.run_id }}
+          path: ${{runner.temp }}/emoji-kitchen-exhaustive-audit/
           if-no-files-found: error
           retention-days: 90
           compression-level: 0
-
       - name: Check out persistent audit-results branch
         uses: actions/checkout@v4
         with:
-          repository: ${{github.repository}}
+          repository: ${{github.repository }}
           ref: analysis/emoji-exhaustive-results
           path: audit-results-repository
-          token: ${{secrets.GITHUB_TOKEN}}
+          token: ${{secrets.GITHUB_TOKEN }}
           persist-credentials: true
-
       - name: Publish the full result set in the repository
         env:
-          OUTPUT_DIR: ${{runner.temp}}/emoji-kitchen-exhaustive-audit
-          RUN_ID: ${{github.run_id}}
+          OUTPUT_DIR: ${{runner.temp }}/emoji-kitchen-exhaustive-audit
+          RUN_ID: ${{github.run_id }}
         run: |
           mkdir -p audit-results-repository/audit-results/current
           rm -rf audit-results-repository/audit-results/current/*
