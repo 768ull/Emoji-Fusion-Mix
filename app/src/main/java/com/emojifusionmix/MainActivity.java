@@ -6,6 +6,8 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.Configuration;
+import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
@@ -42,6 +44,8 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -90,10 +94,7 @@ public final class MainActivity extends Activity {
     private final List<EmojiItem> catalog = new ArrayList<>();
     private final List<EmojiItem> selected = new ArrayList<>();
     private final List<EmojiItem> visible = new ArrayList<>();
-    private JSONObject kitchenCompatibility;
-    private JSONArray kitchenEmojiTable;
-    private JSONArray kitchenDateTable;
-    private final Map<String, String> kitchenEmojiKeys = new HashMap<>();
+    private SQLiteDatabase kitchenDatabase;
     private final Map<String, String> kitchenEmojiEquivalents = new HashMap<>();
     private final ExecutorService imageExecutor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -159,6 +160,9 @@ public final class MainActivity extends Activity {
             pendingExportBitmap.recycle();
             pendingExportBitmap = null;
         }
+        if (kitchenDatabase != null && kitchenDatabase.isOpen()) {
+            kitchenDatabase.close();
+        }
         super.onDestroy();
     }
 
@@ -192,26 +196,16 @@ public final class MainActivity extends Activity {
         JSONArray entries = new JSONArray(json.toString());
         for (int i = 0; i < entries.length(); i++) {
             JSONArray entry = entries.getJSONArray(i);
-            catalog.add(new EmojiItem(entry.getString(0), entry.getString(1), entry.getString(2)));
+            catalog.add(new EmojiItem(entry.getString(0), entry.getString(1), entry.getString(2),
+                    entry.optString(3, "")));
         }
     }
 
     private void loadKitchenCompatibilityData() throws IOException, JSONException {
-        StringBuilder json = new StringBuilder();
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
-                getAssets().open("emoji-kitchen-compatibility.json"), StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = reader.readLine()) != null) json.append(line);
-        }
-
-        kitchenCompatibility = new JSONObject(json.toString());
-        kitchenEmojiTable = kitchenCompatibility.getJSONArray("$e");
-        kitchenDateTable = kitchenCompatibility.getJSONArray("$d");
-        Iterator<String> keys = kitchenCompatibility.keys();
-        while (keys.hasNext()) {
-            String key = keys.next();
-            if (!key.startsWith("$")) kitchenEmojiKeys.put(normalizeHexSequence(key), key);
-        }
+        installKitchenDatabaseIfNeeded();
+        File databaseFile = getDatabasePath("emoji-kitchen.db");
+        kitchenDatabase = SQLiteDatabase.openDatabase(
+                databaseFile.getAbsolutePath(), null, SQLiteDatabase.OPEN_READONLY);
 
         StringBuilder equivalentsJson = new StringBuilder();
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(
@@ -229,6 +223,46 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void installKitchenDatabaseIfNeeded() throws IOException {
+        StringBuilder versionText = new StringBuilder();
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                getAssets().open("emoji-kitchen-dataset-version.txt"), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) versionText.append(line.trim());
+        }
+        String version = versionText.toString();
+        File databaseFile = getDatabasePath("emoji-kitchen.db");
+        String installedVersion = getSharedPreferences(PREFERENCES_NAME, MODE_PRIVATE)
+                .getString("emoji_kitchen_dataset_version", "");
+        if (databaseFile.isFile() && databaseFile.length() > 0 && version.equals(installedVersion)) {
+            return;
+        }
+
+        File parent = databaseFile.getParentFile();
+        if (parent == null || (!parent.exists() && !parent.mkdirs())) {
+            throw new IOException("Não foi possível preparar o banco local do Emoji Kitchen.");
+        }
+        File temporaryFile = new File(parent, "emoji-kitchen.db.tmp");
+        try (InputStream input = getAssets().open("emoji-kitchen.db");
+             OutputStream output = new FileOutputStream(temporaryFile)) {
+            byte[] buffer = new byte[32768];
+            int count;
+            while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+            output.flush();
+        }
+        if (databaseFile.exists() && !databaseFile.delete()) {
+            temporaryFile.delete();
+            throw new IOException("Não foi possível substituir o banco antigo do Emoji Kitchen.");
+        }
+        if (!temporaryFile.renameTo(databaseFile)) {
+            temporaryFile.delete();
+            throw new IOException("Não foi possível instalar o banco local do Emoji Kitchen.");
+        }
+        getSharedPreferences(PREFERENCES_NAME, MODE_PRIVATE).edit()
+                .putString("emoji_kitchen_dataset_version", version)
+                .apply();
+    }
+
     private String normalizeHexSequence(String sequence) {
         StringBuilder normalized = new StringBuilder();
         for (String token : sequence.split("-")) {
@@ -242,6 +276,11 @@ public final class MainActivity extends Activity {
         return normalized.toString();
     }
 
+    private String canonicalKitchenSequence(String sequence) {
+        String canonical = kitchenEmojiEquivalents.get(sequence);
+        return canonical == null ? sequence : canonical;
+    }
+
     private String emojiCodepointSequence(String emoji) {
         StringBuilder sequence = new StringBuilder();
         emoji.codePoints().filter(cp -> cp != 0xfe0e && cp != 0xfe0f).forEach(cp -> {
@@ -251,84 +290,33 @@ public final class MainActivity extends Activity {
         return sequence.toString();
     }
 
-    private String codepointValueAt(int index) throws JSONException {
-        Object value = kitchenEmojiTable.get(index);
-        if (value instanceof Number) {
-            return Long.toHexString(((Number) value).longValue());
-        }
-        return String.valueOf(value).toLowerCase(Locale.ROOT);
-    }
-
-    private String canonicalKitchenSequence(String sequence) {
-        String canonical = kitchenEmojiEquivalents.get(sequence);
-        return canonical == null ? sequence : canonical;
-    }
-
     private EmojiKitchenCombo findKitchenCombo(String firstEmoji, String secondEmoji) {
-        if (kitchenCompatibility == null) return null;
+        if (kitchenDatabase == null || !kitchenDatabase.isOpen()) return null;
         String first = canonicalKitchenSequence(emojiCodepointSequence(firstEmoji));
         String second = canonicalKitchenSequence(emojiCodepointSequence(secondEmoji));
-        String firstAnchor = kitchenEmojiKeys.get(first);
-        String secondAnchor = kitchenEmojiKeys.get(second);
-        if (firstAnchor == null || secondAnchor == null) return null;
 
-        EmojiKitchenCombo direct = findAnchoredCombo(firstAnchor, second);
-        EmojiKitchenCombo reverse = findAnchoredCombo(secondAnchor, first);
+        EmojiKitchenCombo direct = findStoredCombination(first, second);
+        EmojiKitchenCombo reverse = findStoredCombination(second, first);
         if (direct == null) return reverse;
         if (reverse == null) return direct;
         return direct.date.compareTo(reverse.date) >= 0 ? direct : reverse;
     }
 
-    private EmojiKitchenCombo findAnchoredCombo(String anchor, String target) {
-        JSONArray records = kitchenCompatibility.optJSONArray(anchor);
-        if (records == null) return null;
-        EmojiKitchenCombo newest = null;
-        try {
-            for (int i = 0; i < records.length(); i++) {
-                JSONArray record = records.getJSONArray(i);
-                int encodedIndex = record.getInt(0);
-                int emojiIndex = encodedIndex < 0 ? ~encodedIndex : encodedIndex;
-                if (emojiIndex < 0 || emojiIndex >= kitchenEmojiTable.length()) continue;
-                String other = codepointValueAt(emojiIndex);
-                if (!normalizeHexSequence(other).equals(target)) continue;
-
-                String date = kitchenDateTable.get(record.getInt(1)).toString();
-                String left = encodedIndex < 0 ? other : anchor;
-                String right = encodedIndex < 0 ? anchor : other;
-                EmojiKitchenCombo candidate = new EmojiKitchenCombo(left, right, date);
-                if (newest == null || candidate.date.compareTo(newest.date) > 0) {
-                    newest = candidate;
-                }
-            }
-        } catch (JSONException ignored) {
-            return null;
+    private EmojiKitchenCombo findStoredCombination(String left, String right) {
+        try (Cursor cursor = kitchenDatabase.rawQuery(
+                "SELECT left_codepoint, right_codepoint, image_url, date "
+                        + "FROM combinations WHERE left_codepoint=? AND right_codepoint=? "
+                        + "ORDER BY date DESC LIMIT 1",
+                new String[]{left, right})) {
+            if (!cursor.moveToFirst()) return null;
+            return new EmojiKitchenCombo(
+                    cursor.getString(0), cursor.getString(1),
+                    cursor.getString(3), cursor.getString(2));
         }
-        return newest;
-    }
-
-    private String googleEmojiPathPart(String codepoints) {
-        StringBuilder path = new StringBuilder();
-        for (String token : codepoints.toLowerCase(Locale.ROOT).split("-")) {
-            String hex = token.startsWith("u") ? token.substring(1) : token;
-            int codePoint;
-            try {
-                codePoint = Integer.parseInt(hex, 16);
-            } catch (NumberFormatException ignored) {
-                continue;
-            }
-            // O Emoji Kitchen normaliza FE0E/FE0F fora do caminho do recurso.
-            if (codePoint == 0xfe0e || codePoint == 0xfe0f) continue;
-            if (path.length() > 0) path.append('-');
-            path.append('u').append(Integer.toHexString(codePoint));
-        }
-        return path.toString();
     }
 
     private String kitchenImageUrl(EmojiKitchenCombo combo) {
-        String left = googleEmojiPathPart(combo.leftEmoji);
-        String right = googleEmojiPathPart(combo.rightEmoji);
-        return "https://www.gstatic.com/android/keyboard/emojikitchen/"
-                + combo.date + "/" + left + "/" + left + "_" + right + ".png";
+        return combo.imageUrl;
     }
 
     private void loadKitchenImageForFusion() {
@@ -663,7 +651,8 @@ public final class MainActivity extends Activity {
     private boolean matchesSearch(EmojiItem item, String query) {
         if (item.emoji.contains(query)) return true;
         String normalizedQuery = normalizeSearchText(query);
-        String searchable = item.name + " " + item.group + " " + portugueseAliases(item);
+        String searchable = item.name + " " + item.group + " " + item.keywords
+                + " " + portugueseAliases(item);
         return normalizeSearchText(searchable).contains(normalizedQuery);
     }
 
@@ -1434,11 +1423,13 @@ public final class MainActivity extends Activity {
         final String leftEmoji;
         final String rightEmoji;
         final String date;
+        final String imageUrl;
 
-        EmojiKitchenCombo(String leftEmoji, String rightEmoji, String date) {
+        EmojiKitchenCombo(String leftEmoji, String rightEmoji, String date, String imageUrl) {
             this.leftEmoji = leftEmoji;
             this.rightEmoji = rightEmoji;
             this.date = date;
+            this.imageUrl = imageUrl;
         }
     }
 
@@ -1446,11 +1437,13 @@ public final class MainActivity extends Activity {
         final String emoji;
         final String name;
         final String group;
+        final String keywords;
 
-        EmojiItem(String emoji, String name, String group) {
+        EmojiItem(String emoji, String name, String group, String keywords) {
             this.emoji = emoji;
             this.name = name;
             this.group = group;
+            this.keywords = keywords;
         }
 
         @Override

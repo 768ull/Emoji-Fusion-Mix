@@ -1,95 +1,104 @@
 #!/usr/bin/env python3
-"""Validate direct Emoji Kitchen records and documented equivalent emojis."""
+"""Validate the generated native Emoji Kitchen catalog and SQLite index."""
 
 import json
-from collections import Counter
+import sqlite3
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CATALOG_PATH = ROOT / "app/src/main/assets/emojis.json"
-COMPATIBILITY_PATH = ROOT / "app/src/main/assets/emoji-kitchen-compatibility.json"
-EQUIVALENTS_PATH = ROOT / "app/src/main/assets/emoji-kitchen-equivalences.json"
+ASSETS = ROOT / "app/src/main/assets"
+CATALOG = ASSETS / "emojis.json"
+DATABASE = ASSETS / "emoji-kitchen.db"
+EQUIVALENTS = ASSETS / "emoji-kitchen-equivalences.json"
+VERSION = ASSETS / "emoji-kitchen-dataset-version.txt"
 
+GROUPS = {
+    "Smileys & Emotion", "People & Body", "Animals & Nature", "Food & Drink",
+    "Travel & Places", "Activities", "Objects", "Symbols",
+}
 
 def normalize(sequence: str) -> str:
-    result = []
+    values = []
     for token in sequence.split("-"):
-        token = token.removeprefix("u").removeprefix("U").lower()
-        try:
-            codepoint = int(token, 16)
-        except ValueError as error:
-            raise SystemExit(f"Invalid code point in compatibility key: {token}") from error
-        if codepoint not in (0xFE0E, 0xFE0F):
-            result.append(f"{codepoint:x}")
-    return "-".join(result)
-
+        token = token.removeprefix("u").removeprefix("U")
+        value = int(token, 16)
+        if value not in (0xFE0E, 0xFE0F):
+            values.append(f"{value:x}")
+    return "-".join(values)
 
 def emoji_key(emoji: str) -> str:
-    return normalize("-".join(f"{ord(char):x}" for char in emoji))
-
+    return normalize("-".join(f"{ord(ch):x}" for ch in emoji))
 
 def main() -> None:
-    catalog = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
-    compatibility = json.loads(COMPATIBILITY_PATH.read_text(encoding="utf-8"))
-    equivalents_raw = json.loads(EQUIVALENTS_PATH.read_text(encoding="utf-8"))
+    for path in (CATALOG, DATABASE, EQUIVALENTS, VERSION):
+        if not path.exists():
+            raise SystemExit(f"Missing generated asset: {path}")
 
-    direct = {
-        normalize(key)
-        for key, records in compatibility.items()
-        if not key.startswith("$") and isinstance(records, list) and records
-    }
-    equivalents = {
-        normalize(alias): normalize(canonical)
-        for alias, canonical in equivalents_raw.items()
-    }
-    catalog_keys = [emoji_key(entry[0]) for entry in catalog]
-    catalog_set = set(catalog_keys)
+    catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
+    equivalents_raw = json.loads(EQUIVALENTS.read_text(encoding="utf-8"))
+    catalog_keys = [emoji_key(item[0]) for item in catalog]
+    if len(catalog_keys) != len(set(catalog_keys)):
+        raise SystemExit("Catalog contains duplicate normalized emoji entries.")
+    if any(len(item) < 4 or item[2] not in GROUPS for item in catalog):
+        raise SystemExit("Catalog contains an invalid category.")
 
-    if len(catalog_keys) != len(catalog_set):
-        raise SystemExit("Catalog contains duplicated emoji entries.")
-    if len(equivalents) != len(equivalents_raw):
-        raise SystemExit("Equivalent map contains duplicate normalized aliases.")
-    if set(equivalents) & direct:
-        raise SystemExit("An equivalent alias also has its own direct database record.")
+    connection = sqlite3.connect(f"file:{DATABASE}?mode=ro", uri=True)
+    try:
+        integrity = connection.execute("PRAGMA integrity_check").fetchone()[0]
+        if integrity != "ok":
+            raise SystemExit(f"SQLite integrity check failed: {integrity}")
+        base_count = connection.execute("SELECT COUNT(*) FROM emojis").fetchone()[0]
+        combo_count = connection.execute("SELECT COUNT(*) FROM combinations").fetchone()[0]
+        source_revision = dict(connection.execute("SELECT key, value FROM metadata")).get("source_revision")
+        if base_count < 600:
+            raise SystemExit(f"Only {base_count} supported base emojis were generated.")
+        if combo_count < 100_000:
+            raise SystemExit(f"Only {combo_count:,} combinations were generated.")
+        if not source_revision or source_revision != VERSION.read_text(encoding="utf-8").strip():
+            raise SystemExit("Dataset revision does not match the generated version marker.")
 
-    invalid_targets = {
-        alias: canonical
-        for alias, canonical in equivalents.items()
-        if canonical not in direct
-    }
-    if invalid_targets:
-        raise SystemExit(f"Equivalent aliases point to emojis without direct records: {invalid_targets}")
+        direct = {
+            row[0] for row in connection.execute("SELECT codepoint FROM emojis")
+        }
+        aliases = {
+            normalize(alias): normalize(target)
+            for alias, target in equivalents_raw.items()
+        }
+        if len(aliases) != len(equivalents_raw):
+            raise SystemExit("Equivalent map has duplicate normalized aliases.")
+        if set(aliases) & direct:
+            raise SystemExit("An alias overlaps a directly supported base emoji.")
+        if any(target not in direct for target in aliases.values()):
+            raise SystemExit("An alias points to a base emoji missing from the database.")
+        expected_catalog = direct | set(aliases)
+        if set(catalog_keys) != expected_catalog:
+            raise SystemExit(
+                f"Catalog mismatch: {len(catalog_keys)} entries, "
+                f"{len(expected_catalog)} expected from direct emojis and aliases."
+            )
 
-    allowed = direct | set(equivalents)
-    unsupported = catalog_set - allowed
-    missing = allowed - catalog_set
-    if unsupported:
-        raise SystemExit(
-            "Catalog contains emojis without a direct record or documented equivalent: "
-            + ", ".join(sorted(unsupported)[:20])
-        )
-    if missing:
-        raise SystemExit(
-            "Catalog is missing directly supported or documented equivalent emojis: "
-            + ", ".join(sorted(missing)[:20])
-        )
-
-    if len(direct) != 619:
-        raise SystemExit(f"Expected 619 direct Emoji Kitchen records, found {len(direct)}.")
-    if len(equivalents) != 129:
-        raise SystemExit(f"Expected 129 documented equivalents, found {len(equivalents)}.")
-    if len(catalog) != 748:
-        raise SystemExit(f"Expected 748 compatible catalog items, found {len(catalog)}.")
-
-    categories = Counter(entry[2] for entry in catalog)
-    if "Flags" in categories:
-        raise SystemExit("Flags must remain excluded from the Emoji Kitchen catalog.")
+        invalid_url = connection.execute(
+            "SELECT COUNT(*) FROM combinations "
+            "WHERE image_url NOT LIKE 'https://www.gstatic.com/android/keyboard/emojikitchen/%'"
+        ).fetchone()[0]
+        if invalid_url:
+            raise SystemExit(f"{invalid_url} combinations contain an invalid image URL.")
+        invalid_emoji = connection.execute(
+            "SELECT COUNT(*) FROM combinations c "
+            "LEFT JOIN emojis l ON l.codepoint=c.left_codepoint "
+            "LEFT JOIN emojis r ON r.codepoint=c.right_codepoint "
+            "WHERE l.codepoint IS NULL OR r.codepoint IS NULL"
+        ).fetchone()[0]
+        if invalid_emoji:
+            raise SystemExit(f"{invalid_emoji} combinations reference unknown emojis.")
+    finally:
+        connection.close()
 
     print(
-        f"Emoji catalog valid: {len(direct)} direct records + {len(equivalents)} equivalents "
-        f"= {len(catalog)} compatible emojis across {len(categories)} categories."
+        f"Native Emoji Kitchen engine valid: {base_count:,} supported base emojis, "
+        f"{combo_count:,} combinations, {len(aliases):,} verified equivalents, "
+        f"{len(catalog):,} catalog items. SQLite integrity: OK."
     )
-
 
 if __name__ == "__main__":
     main()
