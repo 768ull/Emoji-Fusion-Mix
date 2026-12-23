@@ -635,7 +635,6 @@ public final class MainActivity extends Activity {
             case "Activities": return "⚽ Atividades";
             case "Objects": return "💡 Objetos";
             case "Symbols": return "🔣 Símbolos";
-            case "Flags": return "🏳️ Bandeiras";
             default: return group;
         }
     }
